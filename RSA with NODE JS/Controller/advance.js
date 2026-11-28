@@ -304,7 +304,7 @@ exports.getAllAdvance = async (req, res) => {
         }
         if (search && search.trim()) {
             const searchQuery = search.trim();
-            const regex = new RegExp(searchQuery, 'i');
+            const regex = require('../utils/bookingSearch').plainRegex(searchQuery); // literal match: symbols like ( + * no longer break the search
 
             const searchConditions = [
                 { filesNumbers: { $elemMatch: { $regex: regex } } },

@@ -80,6 +80,7 @@ const RULES = [
     [['PATCH'], /^\/booking\/(distribute-amount|settle-driver-balance-salary)\/?$/, { roles: ADMIN_SITE }],
 
     // admin tools
+    [['GET'], /^\/logs\/?$/, { roles: ['Admin'], strict: true }],   // server log file
     [['POST'], /^\/archive\/.+$/, { roles: ADMIN_SITE }],
     [['GET'], /^\/archive\/.+$/, { roles: ADMIN_SITE }],
     [['POST', 'PUT', 'DELETE'], /^\/work\/(templates|generate-daily|generate-all-daily)(\/.*)?$/, { roles: ADMIN_SITE }],

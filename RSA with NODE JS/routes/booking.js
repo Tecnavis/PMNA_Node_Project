@@ -28,7 +28,7 @@ router.post('/new-booking', bookingApiKey, controller.createBookingNoAuth);
 router.get('/approvedbookings', jwt, controller.getApprovedBookings);
 
 //Route to get all bookings base on status
-router.get('/status-based', controller.getAllBookingsBasedOnStatus);
+router.get('/status-based', jwt, controller.getAllBookingsBasedOnStatus);
 router.get('/unverified-by-users', jwt, controller.getUnverifiedBookingsByUsers);
 router.get('/unverified-by-drivers', jwt, controller.getUnverifiedBookingsByDrivers); // <-- ADD THIS LINE
 router.get('/unverified-by-providers', jwt, controller.getUnverifiedBookingsByProviders);
@@ -64,10 +64,10 @@ router.post('/showroom-staff/add-booking', jwt, controller.addBookingForShowroom
 // Global search from the admin header (any date, includes Old Bookings)
 router.get('/lookup', jwt, controller.lookupBookings);
 
-router.get('/new/:id', controller.getBookingByIdNew);
+router.get('/new/:id', jwt, controller.getBookingByIdNew);
 
 // Route to get booking by id
-router.get('/:id', controller.getBookingById);
+router.get('/:id', jwt, controller.getBookingById);
 
 // Route to update booking
 router.put('/:id', jwt, upload.array('images', 6, bookingPhotos((req) => (req.body.dropoffTime ? 'dropoff' : 'pickup'))), controller.updateBooking);

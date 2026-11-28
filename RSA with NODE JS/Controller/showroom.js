@@ -243,7 +243,7 @@ exports.getPaginatedShowrooms = async (req, res) => {
 
     if (search) {
       const searchQuery = search.trim()
-      const regex = new RegExp(searchQuery, 'i');
+      const regex = require('../utils/bookingSearch').plainRegex(searchQuery); // literal match: symbols like ( + * no longer break the search
 
       query.$or = [
         { name: regex },
@@ -324,7 +324,7 @@ exports.getShowroomBookingStats = async (req, res) => {
     const query = {};
     if (search) {
       const searchQuery = search.trim();
-      const regex = new RegExp(searchQuery, 'i');
+      const regex = require('../utils/bookingSearch').plainRegex(searchQuery); // literal match: symbols like ( + * no longer break the search
       query.$or = [
         { name: regex },
         { showroomId: regex },

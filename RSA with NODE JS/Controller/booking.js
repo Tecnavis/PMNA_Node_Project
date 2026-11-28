@@ -3795,7 +3795,7 @@ exports.getBookingsForShowroom = async (req, res) => {
 
         // Search functionality
         if (search) {
-            const searchRegex = new RegExp(search, 'i');
+            const searchRegex = require('../utils/bookingSearch').plainRegex(search); // literal match: symbols like ( + * no longer break the search
             query.$or = [
                 { fileNumber: searchRegex },
                 { customerName: searchRegex },
@@ -3886,7 +3886,7 @@ exports.getBookingsForShowroomStaff = async (req, res) => {
 
         // Handle search
         if (search) {
-            const searchRegex = new RegExp(search, 'i');
+            const searchRegex = require('../utils/bookingSearch').plainRegex(search); // literal match: symbols like ( + * no longer break the search
             query.$or = [
                 { fileNumber: searchRegex },
                 { customerName: searchRegex },

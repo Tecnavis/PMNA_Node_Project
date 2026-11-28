@@ -115,9 +115,28 @@ const memoryProtectionMiddleware = (req, res, next) => {
 };
 
 // ============ ENHANCED RATE LIMITING ============
+// Limits count per logged-in user when a valid token is sent, otherwise per IP.
+// (Per-IP only meant everyone in the office, sharing one internet connection,
+//  shared one limit and could be blocked together at busy times.)
+const callerKey = (req) => {
+  if (req._rateKey !== undefined) return req._rateKey;
+  let key = null;
+  const h = req.header('Authorization');
+  if (h) {
+    try {
+      const u = require('jsonwebtoken').verify(h.replace('Bearer ', ''), process.env.JWT_SECRET);
+      const id = String(u?.id || u?._id || u?.user?.id || '');
+      if (id) key = `u:${id}`;
+    } catch (e) { key = null; }
+  }
+  req._rateKey = key;
+  return key;
+};
+const rateKey = (req) => callerKey(req) || `ip:${req.ip}`;
 const generalLimiter = rateLimit({
   windowMs: 1 * 60 * 1000, // 1 minute
-  max: 100, // limit each IP to 100 requests per minute
+  limit: (req) => (callerKey(req) ? 300 : 100), // 300/min per logged-in user, 100/min per IP otherwise
+  keyGenerator: rateKey,
   message: {
     error: 'Too many requests',
     message: 'Please try again later.'
@@ -134,7 +153,8 @@ const generalLimiter = rateLimit({
 // Stricter rate limiting for booking endpoints (where memory issues occurred)
 const bookingLimiter = rateLimit({
   windowMs: 1 * 60 * 1000, // 1 minute
-  max: 30, // More strict limit for booking endpoints
+  limit: (req) => (callerKey(req) ? 120 : 30), // 120/min per logged-in user, 30/min per IP otherwise
+  keyGenerator: rateKey,
   message: {
     error: 'Too many booking requests',
     message: 'Please slow down your requests to booking endpoints.'

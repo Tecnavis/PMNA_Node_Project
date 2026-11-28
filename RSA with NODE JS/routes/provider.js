@@ -9,13 +9,13 @@ const jwt = require('../Middileware/jwt')
 router.post('/', jwt, upload.single('image', profile('providers', 'provider')), controller.createProvider);
 
 // Get all providers
-router.get('/', controller.getAllProviders);
-router.get('/providerBooking', controller.getAllProvidersBooking);
+router.get('/', jwt, controller.getAllProviders);
+router.get('/providerBooking', jwt, controller.getAllProvidersBooking);
 
 // Get providre by filter 
 router.get('/filtered', jwt, controller.filtergetProviders);
 
-router.get('/drop-down',controller.getProvidersForDropdown);
+router.get('/drop-down', jwt, controller.getProvidersForDropdown);
 
 // Get a provider by ID
 router.get('/:id', jwt, controller.getProviderById);

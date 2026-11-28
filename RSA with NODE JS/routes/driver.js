@@ -7,8 +7,8 @@ const router = express.Router();
 const jwt = require('../Middileware/jwt')
 
 router.post('/', jwt, upload.single('image', profile('drivers', 'driver')), driverController.createDriver); // 'image' is the name of the file field
-router.get('/', driverController.getDrivers);
-router.get('/driverBooking', driverController.getDriversBooking);
+router.get('/', jwt, driverController.getDrivers);
+router.get('/driverBooking', jwt, driverController.getDriversBooking);
 
 router.get('/filtered', jwt, driverController.filtergetDrivers);
 router.get('/dropdown', jwt, driverController.getDriversForDropdown);

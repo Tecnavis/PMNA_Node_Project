@@ -86,7 +86,7 @@ exports.loginExecutive = asyncErrorHandler(async (req, res) => {
             id: executive._id,
             role: 'executive'
         }, 
-        process.env.JWT_SECRET || 'secret_key', 
+        process.env.JWT_SECRET, // no fallback: a guessable default would let anyone make tokens 
         { expiresIn: process.env.EXEC_TOKEN_EXPIRES || '7d' } // app logins last a week (was 24h)
     );
 

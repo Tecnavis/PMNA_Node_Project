@@ -7,12 +7,12 @@ const jwt = require('../Middileware/jwt')
 
 router.post('/create',jwt, upload.single('image', profile('showrooms', 'showroom')), controller.createShowroom);
 router.post('/',jwt, upload.single('image', profile('showrooms', 'showroom')), controller.createShowroom);
-router.get('/', controller.getShowrooms);
+router.get('/', jwt, controller.getShowrooms);
 // Login Showroom
 router.post('/login', controller.loginShowroom);
 router.get('/showroom-staff', jwt, controller.getAllShowroomStaff)
-router.get('/showroom-staff/:id', controller.getShowroomStaffs)
-router.get('/get-showroom-staff/:id', controller.getShowroomStaffById)
+router.get('/showroom-staff/:id', jwt, controller.getShowroomStaffs)
+router.get('/get-showroom-staff/:id', jwt, controller.getShowroomStaffById)
 router.get('/report',jwt, controller.showroomDashBoardReport);
 router.get('/showroom-staff-profile',jwt, controller.getStaffProfile);
 router.get('/all-showrooms',jwt, controller.getPaginatedShowrooms);

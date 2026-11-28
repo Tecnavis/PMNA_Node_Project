@@ -7,7 +7,7 @@ const { bookingPhotos, dated, profile, vehiclePapers, reward, adminQr } = requir
 const jwt = require('../Middileware/jwt')
 
 router.post('/', jwt, upload.single('image', profile('companies', 'company')), controller.createCompany);
-router.get('/', controller.getCompanies);
+router.get('/', jwt, controller.getCompanies);
 router.get('/filtered', jwt, controller.filtergetCompanies);
 router.get('/:id', jwt, controller.getCompanyById);
 router.put('/:id', upload.single('image', profile('companies', 'company')), controller.updateCompany);

@@ -619,7 +619,7 @@ exports.getAllReceivedDetails = async (req, res) => {
         // Search functionality
         if (search && search.trim()) {
             const searchQuery = search.trim();
-            const regex = new RegExp(searchQuery, 'i');
+            const regex = require('../utils/bookingSearch').plainRegex(searchQuery); // literal match: symbols like ( + * no longer break the search
 
             const searchConditions = [
                 { fileNumber: regex },
@@ -693,7 +693,7 @@ exports.getStaffReceivedDetails = async (req, res) => {
         const searchFilter = {};
         if (search && search.trim()) {
             const searchQuery = search.trim();
-            const regex = new RegExp(searchQuery, 'i');
+            const regex = require('../utils/bookingSearch').plainRegex(searchQuery); // literal match: symbols like ( + * no longer break the search
 
             searchFilter.$or = [
                 { fileNumber: regex },

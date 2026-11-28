@@ -11,8 +11,8 @@ router.get('/', (req, res) => {
     });
 });
 
-router.get('/dashboard',  controller.dashboard)
+router.get('/dashboard', jwt, controller.dashboard)
 router.get('/showroom-dashboard/:id', jwt, controller.showroomDashboard)
-router.get('/logs',  controller.logs)
+router.get('/logs', jwt, controller.logs)
 
 module.exports = router;
