@@ -295,54 +295,113 @@ function RewardsItem() {
         </div>
         <div className="mb-5 mt-5">
           <ListToolbar lc={lc} placeholder="Search reward…" />
-          <div className='grid gap-5 grid-cols-1 ms:grid-cols-2 place-items-center sm:place-items-center  md:grid-cols-3 mb-2'>
-            {
-              lc.pageRows.map((reward) => (
-                <div className="mb-5 flex items-center">
-                  <div className="max-w-[22rem] w-full bg-white shadow-[4px_6px_10px_-3px_#bfc9d4] rounded border border-white-light dark:border-[#1b2e4b] dark:bg-[#191e3a] dark:shadow-none">
-                    <div className="py-7 px-6">
-                      <div className="-mt-7 mb-7 -mx-6 rounded-tl rounded-tr h-[260px] overflow-hidden">
-                        <img src={getImageUrl(reward.image)} alt="profile" className="w-full h-full object-cover" />
-                      </div>
-                      <h5 className="text-[#3b3f5c] text-[15px] font-bold mb-4 dark:text-white-light">
-                        {reward?.name || ""}
-                      </h5>
-                      <p className="text-white-dark">
-                        {reward.description}
-                      </p>
-                      <div className="border-t flex justify-between items-center mt-4 pt-4 before:w-[250px] before:h-[1px] before:bg-white-light before:inset-x-0 before:top-0 before:absolute before:mx-auto dark:before:bg-[#1b2e4b]">
-                        <div className='flex justify-start gap-4 w-1/2'>
-                          <span className='flex justify-center gap-1 items-center'>
-                            <IconStar className='text-yellow-500 size-4' />
-                            <span>
-                              {reward.pointsRequired || 0}
-                            </span>
-                          </span>
-                          <span className='flex justify-center gap-3 items-center text-primary'>
-                            &#8377;
-                            {reward.price}
-                          </span>
-                        </div>
-                        <div className='flex gap-4 w-1/2 justify-evenly border-l-2 items-center'>
-                          <span onClick={() => openEditModal(reward)}>
-                            <IconPencil className='text-primary' />
-                          </span>
-                          <span onClick={() => handleDeleteReward(reward._id)}>
-                            <IconTrashLines className='text-red-500' />
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ))
-            }
-          </div>
+          {lc.pageRows.length === 0 ? (
+            <div className="py-16 text-center text-white-dark">No rewards found.</div>
+          ) : (
+            <div className="grid gap-5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 mb-4 mt-4">
+              {lc.pageRows.map((reward: any) => (
+                <RewardCard
+                  key={reward._id}
+                  reward={reward}
+                  onEdit={() => openEditModal(reward)}
+                  onDelete={() => handleDeleteReward(reward._id)}
+                />
+              ))}
+            </div>
+          )}
           <Pager {...lc.pager} sizes={[12, 24, 48, 96]} />
         </div>
       </div>
     </div>
   )
+}
+
+/** Reward picture; shows a gift placeholder when there is no picture or it cannot load. */
+function RewardImage({ src, alt }: { src: string; alt: string }) {
+  const [broken, setBroken] = useState(!src);
+  useEffect(() => setBroken(!src), [src]);
+  return (
+    <div className="relative h-48 bg-gradient-to-br from-[#f4f6fb] to-[#e9edf7] dark:from-[#1b2e4b] dark:to-[#0e1726] flex items-center justify-center overflow-hidden">
+      {broken ? (
+        <div className="flex flex-col items-center gap-2 text-[#9aa3b8]">
+          <svg viewBox="0 0 24 24" className="w-14 h-14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="8" width="18" height="4" rx="1" />
+            <path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
+            <path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5" />
+          </svg>
+          <span className="text-xs">No picture</span>
+        </div>
+      ) : (
+        <img
+          src={src}
+          alt={alt}
+          loading="lazy"
+          className="max-h-full max-w-full object-contain p-4 transition-transform duration-300 group-hover:scale-105"
+          onError={(e) => {
+            const el = e.currentTarget;
+            // the app tries the other image server once first; give up only when that also fails
+            if (el.dataset.fallbackTo && el.dataset.fallbackTo === el.src && !el.dataset.retried) {
+              el.dataset.retried = '1';
+              return;
+            }
+            setBroken(true);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function RewardCard({ reward, onEdit, onDelete }: { reward: any; onEdit: () => void; onDelete: () => void }) {
+  const stock = Number(reward.stock || 0);
+  const redeemed = Number(reward.TotalRedeem || 0);
+  const forLabel = (REWAR_CATEGORYS as Record<string, string>)[reward.rewardFor] || reward.rewardFor || 'All';
+  const stockClass = stock <= 0 ? 'bg-danger/10 text-danger' : stock <= 3 ? 'bg-warning/10 text-warning' : 'bg-success/10 text-success';
+  return (
+    <div className="group flex flex-col bg-white dark:bg-[#191e3a] rounded-2xl border border-[#e0e6ed] dark:border-[#1b2e4b] overflow-hidden shadow-sm hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200">
+      <div className="relative">
+        <RewardImage src={reward.image ? getImageUrl(reward.image) : ''} alt={reward.name || 'Reward'} />
+        <span className="absolute top-3 left-3 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/90 dark:bg-black/50 text-primary shadow-sm">
+          {forLabel}
+        </span>
+        <span className={`absolute top-3 right-3 text-[11px] font-semibold px-2.5 py-1 rounded-full ${stockClass}`}>
+          {stock <= 0 ? 'Out of stock' : `${stock} in stock`}
+        </span>
+      </div>
+      <div className="flex flex-col flex-1 p-4">
+        <h5 className="text-[15px] font-bold text-[#3b3f5c] dark:text-white-light leading-snug line-clamp-2" title={reward.name}>
+          {reward.name || ''}
+        </h5>
+        {reward.description && reward.description !== reward.name && (
+          <p className="text-white-dark text-xs mt-1 line-clamp-2" title={reward.description}>
+            {reward.description}
+          </p>
+        )}
+        <div className="mt-auto pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 bg-warning/10 text-warning font-bold text-sm px-3 py-1.5 rounded-lg whitespace-nowrap">
+              <IconStar className="size-4" fill />
+              {Number(reward.pointsRequired || 0).toLocaleString('en-IN')} pts
+            </span>
+            <span className="text-primary font-semibold text-sm whitespace-nowrap">
+              &#8377;{Number(reward.price || 0).toLocaleString('en-IN')}
+            </span>
+          </div>
+          <div className="flex items-center justify-between mt-3 pt-3 border-t border-[#e0e6ed] dark:border-[#1b2e4b]">
+            <span className="text-xs text-white-dark">{redeemed} redeemed</span>
+            <div className="flex items-center gap-1">
+              <button type="button" title="Edit" onClick={onEdit} className="p-2 rounded-lg text-primary hover:bg-primary/10 transition-colors">
+                <IconPencil className="w-4 h-4" />
+              </button>
+              <button type="button" title="Delete" onClick={onDelete} className="p-2 rounded-lg text-danger hover:bg-danger/10 transition-colors">
+                <IconTrashLines className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default RewardsItem
