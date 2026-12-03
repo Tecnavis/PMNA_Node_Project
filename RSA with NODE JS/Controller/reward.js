@@ -10,6 +10,53 @@ const { createAddress } = require('../services/address.service');
 const asyncErrorHandler = require('../Middileware/asyncErrorHandler');
 const { NotFoundError, BadRequestError } = require('../Middileware/errorHandler');
 const { StatusCodes } = require('http-status-codes');
+const RewardLedger = require('../Model/rewardLedger');
+const { recordPoints, actorOf } = require('../services/rewardLedger');
+
+const USER_MODELS = ['ShowroomStaff', 'Staff', 'Driver', 'Executive', 'Showroom'];
+const userModelFor = (type) => {
+  switch (type) {
+    case 'ShowroomStaff': return ShowroomStaff;
+    case 'Staff': return Staff;
+    case 'Driver': return Driver;
+    case 'Executive': return require('../Model/executive');
+    case 'Showroom': return Showroom;
+    default: return null;
+  }
+};
+
+// Courier address for a reward item: parse + check every required field before any points move
+// Apps that do not collect an address yet (driver / executive / older builds) send none:
+// the redemption is still taken and marked "address missing" so the office calls them.
+async function checkedAddress(address) {
+  if (!address || (typeof address === 'string' && !address.trim())) return null;
+  let a = address;
+  if (typeof a === 'string') {
+    try { a = JSON.parse(a); } catch (e) { throw new Error('Address is not valid. Please fill it again.'); }
+  }
+  const Address = require('../Model/address');
+  const clean = (v) => String(v ?? '').trim();
+  const digits = (v) => clean(v).replace(/\D/g, '').slice(-10);
+  const doc = new Address({
+    fullName: clean(a.fullName || a.name),
+    phone: digits(a.phone),
+    whatsappNumber: digits(a.whatsappNumber || a.phone),
+    email: clean(a.email) || undefined,
+    addressLine1: clean(a.addressLine1 || a.address),
+    addressLine2: clean(a.addressLine2) || undefined,
+    city: clean(a.city),
+    state: clean(a.state) || 'Kerala',
+    pinCode: clean(a.pinCode || a.pincode).replace(/\D/g, ''),
+    addressType: ['Home', 'Work', 'Other'].includes(a.addressType) ? a.addressType : 'Work',
+  });
+  try {
+    await doc.validate();
+  } catch (e) {
+    const first = Object.values(e.errors || {})[0];
+    throw new Error(first?.message || 'Address is incomplete.');
+  }
+  return doc;
+}
 
 // Create a new reward
 exports.createReward = async (req, res) => {
@@ -118,7 +165,8 @@ exports.deleteReward = async (req, res) => {
 };
 
 exports.redeemReward = async (req, res) => {
-  const { rewardId = '', rewardFor, userId, bookingId = '', staffId, userType, address } = req.query;
+  const src = req.method === 'GET' ? req.query : { ...req.query, ...(req.body || {}) };
+  const { rewardId = '', rewardFor, userId, bookingId = '', staffId, userType, address } = src;
 
   try {
     const tokenRole = req.user?.role || req.user?.user?.role;
@@ -128,23 +176,28 @@ exports.redeemReward = async (req, res) => {
         return res.status(403).json({ success: false, message: 'You can only redeem your own points.' });
       }
     }
+    // App users (driver / service centre staff) can only redeem their own points
+    if (['Driver', 'driver', 'ShowroomStaff'].includes(tokenRole) && rewardFor !== 'Showroom' && forWhom !== String(req.user.id)) {
+      return res.status(403).json({ success: false, message: 'You can only redeem your own points.' });
+    }
 
     let redemption
 
     if (rewardFor === 'Showroom') {
       redemption = await manageRewardRedeemForShowroom(userId, bookingId);
     } else {
-      redemption = await manageRewardRedeem(rewardId, userId || staffId, rewardFor || userType, address);
+      redemption = await manageRewardRedeem(rewardId, userId || staffId, rewardFor || userType, address, req);
     }
 
     return res.status(201).json({
       success: true,
       data: redemption,
-      message: 'Redemption redeemed successfull.',
+      message: 'Redemption request sent. We will courier your reward after approval.',
     });
   } catch (error) {
     console.error('[REDEEM ERROR]', error);
-    return res.status(500).json({
+    const userFacing = /address|PIN|mobile|name|required|Insufficient|stock|not available|not found|Invalid/i.test(error.message || '');
+    return res.status(userFacing ? 400 : 500).json({
       success: false,
       message: error.message || 'Internal server error',
       ...(process.env.NODE_ENV === 'development' && { stack: error.stack })
@@ -153,7 +206,9 @@ exports.redeemReward = async (req, res) => {
 };
 
 
-const manageRewardRedeem = async (rewardId, userId, rewardFor, address) => {
+const manageRewardRedeem = async (rewardId, userId, rewardFor, address, req) => {
+  // reward items are couriered: when an address is sent it must be complete before any points move
+  const addressDoc = await checkedAddress(address);
   const session = await mongoose.startSession();
   let historyRedeem = null;
 
@@ -197,20 +252,16 @@ const manageRewardRedeem = async (rewardId, userId, rewardFor, address) => {
         throw new Error(`Insufficient points. Available points (${useAblePoints})`);
       }
 
-      let addressId
-      if (address) {
-        addressId = await createAddress(address)
-      }
+      if (addressDoc) await addressDoc.save({ session });
 
       historyRedeem = new Redemption({
         reward: reward._id,
         user: user._id,
-        redeemByModel: rewardFor
+        redeemByModel: rewardFor,
+        ...(addressDoc ? { address: addressDoc._id } : {}),
+        status: 'pending',
+        pointsUsed: reward.pointsRequired,
       });
-
-      if (addressId) {
-        historyRedeem.address = addressId
-      }
 
       reward.stock -= 1;
       user.rewardPoints -= reward.pointsRequired;
@@ -223,6 +274,10 @@ const manageRewardRedeem = async (rewardId, userId, rewardFor, address) => {
       ]);
     });
 
+    await recordPoints({
+      userModel: rewardFor, user: historyRedeem.user, points: -Number(historyRedeem.pointsUsed || 0),
+      kind: 'redeem', redemption: historyRedeem._id, note: 'Redeemed a reward item', ...actorOf(req),
+    });
     return historyRedeem;
   } catch (err) {
     console.error('[TRANSACTION FAILED]', err);
@@ -261,6 +316,10 @@ const manageRewardRedeemForShowroom = async (showroomId, bookingId) => {
   showroom.rewardPoints -= pointsToUse;
 
   await Promise.all([booking.save(), showroom.save()]);
+  await recordPoints({
+    userModel: 'Showroom', user: showroom._id, points: -pointsToUse, kind: 'discount',
+    booking: booking._id, fileNumber: booking.fileNumber, note: 'Used as discount on a booking',
+  });
 
   return {
     message: 'Reward applied successfully',
@@ -394,6 +453,11 @@ exports.redeemShowroomPoint = async (req, res) => {
       if (!showroom) return res.status(404).json({ success: false, message: 'Showroom not found.' });
     }
 
+    await recordPoints({
+      userModel: 'Showroom', user: showroom._id, points: -amount, kind: 'discount',
+      note: amount > 0 ? 'Used as discount on a booking' : 'Discount returned (booking edited)', ...actorOf(req),
+    });
+
     return res.status(200).json({
       success: true,
       message: amount > 0 ? 'Reward point redeemed successfully' : 'Reward points returned',
@@ -409,30 +473,40 @@ exports.redeemShowroomPoint = async (req, res) => {
 
 // Get All redemptions
 exports.getAllRedeems = asyncErrorHandler(async (req, res) => {
-
   const redeems = await Redemption.find()
     .populate('reward')
     .populate('address')
-    .sort({ createdAt: -1 });
+    .sort({ createdAt: -1 })
+    .lean();
 
-  const populatedRedeems = await Promise.all(
-    redeems.map(async (redemption) => {
-      if (redemption.user && redemption.redeemByModel) {
-        const userModel = mongoose.model(redemption.redeemByModel);
-        const user = await userModel.findById(redemption.user);
-        return {
-          ...redemption.toObject(),
-          user: user
-        };
-      }
-      return redemption;
-    })
-  );
+  // load the people in one query per type (was one query per redemption)
+  const idsByModel = {};
+  redeems.forEach((r) => {
+    if (r.user && r.redeemByModel && mongoose.Types.ObjectId.isValid(String(r.user))) {
+      (idsByModel[r.redeemByModel] = idsByModel[r.redeemByModel] || new Set()).add(String(r.user));
+    }
+  });
+  const people = {};
+  await Promise.all(Object.entries(idsByModel).map(async ([model, ids]) => {
+    if (!mongoose.modelNames().includes(model)) return;
+    const list = await mongoose.model(model).find({ _id: { $in: [...ids] } })
+      .select('name phone phoneNumber mobile rewardPoints showroomId notListedShowroomName')
+      .populate(model === 'ShowroomStaff' ? { path: 'showroomId', select: 'name' } : '')
+      .lean();
+    list.forEach((u) => { people[`${model}:${u._id}`] = u; });
+  }));
+
+  const statusOf = (r) => r.status || (r.rejected ? 'rejected' : r.approval ? 'approved' : 'pending');
+  const data = redeems.map((r) => ({
+    ...r,
+    status: statusOf(r),
+    user: people[`${r.redeemByModel}:${r.user}`] || r.user,
+  }));
 
   return res.status(StatusCodes.OK).json({
     success: true,
     message: "All redeems fetched successfully",
-    data: populatedRedeems,
+    data,
   });
 });
 
@@ -461,6 +535,9 @@ exports.approveRedeemById = asyncErrorHandler(async (req, res) => {
     {
       approval: true,
       rejected: false,
+      status: 'approved',
+      approvedAt: new Date(),
+      ...(req.body?.adminNote ? { adminNote: String(req.body.adminNote).trim() } : {}),
     },
     { new: true, runValidators: true }
   );
@@ -481,25 +558,32 @@ exports.rejectRedeemById = asyncErrorHandler(async (req, res) => {
 
   // Flip to rejected only once (atomic) so points are never returned twice
   const redemption = await Redemption.findOneAndUpdate(
-    { _id: id, rejected: { $ne: true } },
-    { approval: false, rejected: true },
+    { _id: id, rejected: { $ne: true }, status: { $nin: ['dispatched', 'delivered'] } },
+    {
+      approval: false, rejected: true, status: 'rejected', rejectedAt: new Date(),
+      ...(req.body?.adminNote ? { adminNote: String(req.body.adminNote).trim() } : {}),
+    },
     { new: true }
   );
   if (!redemption) {
     const exists = await Redemption.exists({ _id: id });
     if (!exists) throw new NotFoundError('Redemption not found');
-    throw new BadRequestError('Redemption is already rejected');
+    throw new BadRequestError('This redemption is already rejected, or the reward has already been sent.');
   }
 
   // Return the points to the user and the item to stock
   let refunded = 0;
   const reward = await Reward.findById(redemption.reward);
   if (reward) {
-    refunded = Number(reward.pointsRequired) || 0;
+    refunded = Number(redemption.pointsUsed) || Number(reward.pointsRequired) || 0;
     await Reward.updateOne({ _id: reward._id }, { $inc: { stock: 1, TotalRedeem: -1 } });
     const modelName = redemption.redeemByModel;
     if (refunded > 0 && modelName && mongoose.modelNames().includes(modelName)) {
       await mongoose.model(modelName).updateOne({ _id: redemption.user }, { $inc: { rewardPoints: refunded } });
+      await recordPoints({
+        userModel: modelName, user: redemption.user, points: refunded, kind: 'refund',
+        redemption: redemption._id, note: `Redemption rejected${redemption.adminNote ? ': ' + redemption.adminNote : ''}`, ...actorOf(req),
+      });
     }
   }
 
@@ -507,5 +591,153 @@ exports.rejectRedeemById = asyncErrorHandler(async (req, res) => {
     success: true,
     message: refunded ? `Redemption rejected — ${refunded} points returned` : "Redemption rejected successfully",
     data: redemption,
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Delivery workflow, history, admin grant
+// ---------------------------------------------------------------------------
+
+// PATCH /reward/dispatch-redeem/:id  { courierName, trackingNumber, adminNote }
+exports.dispatchRedeemById = asyncErrorHandler(async (req, res) => {
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) throw new BadRequestError('Redemption id is missing.');
+  const courierName = String(req.body?.courierName || '').trim();
+  const trackingNumber = String(req.body?.trackingNumber || '').trim();
+  if (!courierName) throw new BadRequestError('Courier name is not filled.');
+
+  const updated = await Redemption.findOneAndUpdate(
+    { _id: id, status: { $in: ['approved', 'pending'] }, rejected: { $ne: true } },
+    {
+      status: 'dispatched', approval: true, dispatchedAt: new Date(), courierName, trackingNumber,
+      ...(req.body?.adminNote ? { adminNote: String(req.body.adminNote).trim() } : {}),
+    },
+    { new: true }
+  );
+  if (!updated) throw new BadRequestError('Only pending or approved redemptions can be marked as sent.');
+  return res.status(StatusCodes.OK).json({ success: true, message: 'Marked as sent by courier', data: updated });
+});
+
+// PATCH /reward/deliver-redeem/:id
+exports.deliverRedeemById = asyncErrorHandler(async (req, res) => {
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) throw new BadRequestError('Redemption id is missing.');
+  const updated = await Redemption.findOneAndUpdate(
+    { _id: id, status: { $in: ['approved', 'dispatched'] }, rejected: { $ne: true } },
+    { status: 'delivered', approval: true, deliveredAt: new Date(), ...(req.body?.adminNote ? { adminNote: String(req.body.adminNote).trim() } : {}) },
+    { new: true }
+  );
+  if (!updated) throw new BadRequestError('Only approved or sent redemptions can be marked as delivered.');
+  return res.status(StatusCodes.OK).json({ success: true, message: 'Marked as delivered', data: updated });
+});
+
+// GET /reward/pending-count — for the dashboard alert
+exports.getPendingRedeemCount = asyncErrorHandler(async (req, res) => {
+  const [pending, approved, dispatched] = await Promise.all([
+    Redemption.countDocuments({ rejected: { $ne: true }, approval: { $ne: true }, status: { $in: ['pending', null] } }),
+    Redemption.countDocuments({ status: 'approved' }),
+    Redemption.countDocuments({ status: 'dispatched' }),
+  ]);
+  const latest = await Redemption.findOne({ rejected: { $ne: true }, approval: { $ne: true } })
+    .sort({ createdAt: -1 }).select('createdAt').lean();
+  return res.status(StatusCodes.OK).json({ success: true, pending, toSend: approved, onTheWay: dispatched, latestAt: latest?.createdAt || null });
+});
+
+// GET /reward/history?userType=Driver&userId=...  (admin site: anyone; apps: only their own)
+exports.getPointsHistory = asyncErrorHandler(async (req, res) => {
+  const tokenRole = req.user?.role || req.user?.user?.role;
+  const adminSite = ['Admin', 'Staff'].includes(tokenRole);
+  const userType = String(req.query.userType || '');
+  const userId = String(req.query.userId || (adminSite ? '' : req.user?.id || ''));
+  if (!USER_MODELS.includes(userType) || !mongoose.Types.ObjectId.isValid(userId)) {
+    throw new BadRequestError('userType and userId are required.');
+  }
+  if (!adminSite && String(userId) !== String(req.user?.id) && !(tokenRole === 'Showroom' && userType === 'Showroom')) {
+    return res.status(403).json({ success: false, message: 'You can only see your own points.' });
+  }
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
+  const [rows, user] = await Promise.all([
+    RewardLedger.find({ userModel: userType, user: userId }).sort({ createdAt: -1 }).limit(limit).lean(),
+    userModelFor(userType).findById(userId).select('name rewardPoints').lean(),
+  ]);
+  const totals = await RewardLedger.aggregate([
+    { $match: { userModel: userType, user: new mongoose.Types.ObjectId(userId) } },
+    { $group: { _id: null, earned: { $sum: { $cond: [{ $gt: ['$points', 0] }, '$points', 0] } }, used: { $sum: { $cond: [{ $lt: ['$points', 0] }, '$points', 0] } } } },
+  ]);
+  return res.status(StatusCodes.OK).json({
+    success: true,
+    balance: Number(user?.rewardPoints || 0),
+    name: user?.name || '',
+    earned: totals[0]?.earned || 0,
+    used: Math.abs(totals[0]?.used || 0),
+    data: rows,
+  });
+});
+
+// GET /reward/my-points — app users: current points + last 30 changes
+exports.getMyPoints = asyncErrorHandler(async (req, res) => {
+  const role = req.user?.role || req.user?.user?.role;
+  const map = { ShowroomStaff: 'ShowroomStaff', Driver: 'Driver', driver: 'Driver', executive: 'Executive', Executive: 'Executive', Showroom: 'Showroom' };
+  const userType = map[role];
+  if (!userType) throw new BadRequestError('Points are not available for this login.');
+  const userId = req.user.id || req.user._id;
+  const [user, rows, redemptions] = await Promise.all([
+    userModelFor(userType).findById(userId).select('name rewardPoints').lean(),
+    RewardLedger.find({ userModel: userType, user: userId }).sort({ createdAt: -1 }).limit(30).lean(),
+    Redemption.find({ user: String(userId) }).populate('reward', 'name image pointsRequired').sort({ createdAt: -1 }).limit(30).lean(),
+  ]);
+  return res.status(StatusCodes.OK).json({
+    success: true,
+    userType,
+    rewardPoints: Number(user?.rewardPoints || 0),
+    history: rows,
+    redemptions,
+  });
+});
+
+// POST /reward/grant  { userType, userId, points, reason, password }
+// Admin only, and only after re-entering the admin login password. Points can be + or -.
+exports.grantPoints = asyncErrorHandler(async (req, res) => {
+  const bcrypt = require('bcrypt');
+  const Admin = require('../Model/admin');
+  const role = req.user?.user?.role || req.user?.role;
+  if (role !== 'Admin') return res.status(403).json({ success: false, message: 'Only the admin can give points directly.' });
+
+  const { userType, userId, password } = req.body || {};
+  const points = Math.trunc(Number(req.body?.points));
+  const reason = String(req.body?.reason || '').trim();
+  if (!USER_MODELS.includes(userType) || !mongoose.Types.ObjectId.isValid(userId)) throw new BadRequestError('Select who should get the points.');
+  if (!Number.isFinite(points) || points === 0) throw new BadRequestError('Points is not filled (use a minus sign to take points away).');
+  if (Math.abs(points) > 100000) throw new BadRequestError('Points must be under 1,00,000 in one go.');
+  if (reason.length < 3) throw new BadRequestError('Reason is not filled.');
+  if (!password) throw new BadRequestError('Password is not filled.');
+
+  const admin = await Admin.findById(req.user.id || req.user._id).select('password email').lean();
+  if (!admin || !admin.password || !(await bcrypt.compare(String(password), admin.password))) {
+    return res.status(401).json({ success: false, message: 'Wrong password. Points were not changed.' });
+  }
+
+  const Model = userModelFor(userType);
+  const filter = { _id: userId };
+  if (points < 0) filter.rewardPoints = { $gte: Math.abs(points) }; // never below zero
+  const updated = await Model.findOneAndUpdate(filter, { $inc: { rewardPoints: points } }, { new: true }).select('name rewardPoints').lean();
+  if (!updated) {
+    const exists = await Model.findById(userId).select('rewardPoints').lean();
+    if (!exists) throw new NotFoundError('That person was not found.');
+    throw new BadRequestError(`Cannot take away more than they have (${exists.rewardPoints || 0} points).`);
+  }
+
+  await recordPoints({
+    userModel: userType, user: userId, points, kind: 'admin',
+    note: reason, by: String(admin._id), byName: admin.email || 'Admin',
+  });
+  try {
+    require('../services/audit').recordAction?.(req, { action: 'reward.grant', target: `${userType}:${userId}`, detail: `${points} pts — ${reason}` });
+  } catch (e) { /* audit is optional */ }
+
+  return res.status(StatusCodes.OK).json({
+    success: true,
+    message: `${points > 0 ? 'Added' : 'Took away'} ${Math.abs(points)} points ${points > 0 ? 'to' : 'from'} ${updated.name || 'the account'}. New balance: ${updated.rewardPoints}.`,
+    data: updated,
   });
 });

@@ -362,7 +362,7 @@ const Showroom: React.FC = () => {
                                 <th>Photo</th>
                                 <th>Name</th>
                                 <th>Activity</th>
-                                <th>Staffs</th>
+                                <th>Service centre users</th>
                                 <th>Location</th>
                                 <th>Helpline</th>
                                 <th>Phone</th>
@@ -403,7 +403,7 @@ const Showroom: React.FC = () => {
                                         })()}
                                     </td>
                                     <td>
-                                        <button type="button" className="hover:text-primary" title="Showroom staff" onClick={() => openStaffModal(items._id)}>
+                                        <button type="button" className="hover:text-primary" title="Service centre users" onClick={() => openStaffModal(items._id)}>
                                             <IconUsersGroup />
                                         </button>
                                     </td>

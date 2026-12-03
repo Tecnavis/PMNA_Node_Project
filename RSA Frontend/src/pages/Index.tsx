@@ -66,6 +66,8 @@ const Index = () => {
     const [exceededRecords, setExceededRecords] = useState<VehicleRecord[]>([]);
     const [board, setBoard] = useState<BoardData | null>(null);
     const [approvals, setApprovals] = useState<ApprovalsData | null>(null);
+    // reward redemption requests waiting for the office (dashboard alert)
+    const [rewardAlert, setRewardAlert] = useState<{ pending: number; toSend: number } | null>(null);
     const [live, setLive] = useState<LiveData | null>(null);
     const [today, setToday] = useState<SummaryData | null>(null);
     const [trend, setTrend] = useState<TrendPoint[]>([]);
@@ -156,6 +158,9 @@ const Index = () => {
         ]);
         const [b, a, l, s, t] = results;
         fetchRecommendations().then(setRecs).catch(() => setRecs((x) => x || []));
+        axios.get(`${BASE_URL}/reward/pending-count`, { timeout: 15000 })
+            .then((r) => setRewardAlert({ pending: Number(r.data?.pending) || 0, toSend: Number(r.data?.toSend) || 0 }))
+            .catch(() => setRewardAlert(null)); // no access or offline: just hide the alert
         if (b.status === 'fulfilled') setBoard(b.value);
         if (a.status === 'fulfilled') setApprovals(a.value);
         if (l.status === 'fulfilled') setLive(l.value);
@@ -261,6 +266,26 @@ const Index = () => {
                     <p className="text-sm text-[#5d6375] dark:text-white-dark">Here's what needs your attention across today's operation.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                    {rewardAlert && rewardAlert.pending + rewardAlert.toSend > 0 && (
+                        <Link
+                            to="/redeems"
+                            title="Reward redemption requests"
+                            className="flex items-center gap-2 rounded-full bg-warning/15 px-3 py-2 text-sm font-semibold text-[#111318] hover:bg-warning/25 dark:text-white"
+                        >
+                            <span className="relative flex h-2.5 w-2.5">
+                                {rewardAlert.pending > 0 && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-warning opacity-60" />}
+                                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-warning" />
+                            </span>
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1" /><path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5" /></svg>
+                            {rewardAlert.pending > 0 ? `${rewardAlert.pending} reward request${rewardAlert.pending === 1 ? '' : 's'}` : 'Rewards'}
+                            {rewardAlert.toSend > 0 && (
+                                <>
+                                    <span className="text-[#b9bdc9]">|</span>
+                                    <span className="text-warning">{rewardAlert.toSend} to send</span>
+                                </>
+                            )}
+                        </Link>
+                    )}
                     <Link to="/operations" className="flex items-center gap-2 rounded-full bg-primary-light px-3 py-2 text-sm font-semibold text-[#111318] dark:bg-primary/15 dark:text-white">
                         <span className="relative flex h-2.5 w-2.5">
                             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />

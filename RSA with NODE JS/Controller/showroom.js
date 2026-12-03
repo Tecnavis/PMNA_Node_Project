@@ -720,15 +720,19 @@ async function findStaffForLogin(phoneInput, showroomAsked) {
   // Staff numbers are stored as numbers; one person may be staff at more than one showroom
   const staffList = await ShowroomStaff.find({ phoneNumber: Number(digits) }).lean();
   if (!staffList.length) {
-    return { error: [400, "This number is not registered as showroom staff. Please sign up with your showroom's link."] };
+    return { error: [400, "This number is not registered. Please sign up first."] };
   }
 
   // Use the showroom the app asked for when this person belongs to it, otherwise the staff member's own showroom.
   // (Older app builds always send one fixed showroom id, so it must not decide the showroom on its own.)
   const asked = mongoose.isValidObjectId(showroomAsked) ? String(showroomAsked) : '';
-  const staff = staffList.find((st) => String(st.showroomId) === asked) || staffList[0];
+  const staff = staffList.find((st) => String(st.showroomId) === asked) || staffList.find((st) => st.showroomId) || staffList[0];
+  if (!staff.showroomId) {
+    // signed up with "not in the list": no showroom yet, can still log in and book
+    return { staff, showroom: { _id: null, name: staff.notListedShowroomName || '' }, digits };
+  }
   const showroom = await Showroom.findById(staff.showroomId).select('_id name').lean();
-  if (!showroom) return { error: [404, "Your showroom was not found. Please contact RSA Kerala."] };
+  if (!showroom) return { error: [404, "Your service centre was not found. Please contact RSA Kerala."] };
   return { staff, showroom, digits };
 }
 
@@ -739,7 +743,7 @@ function staffLoginReply(res, staff, showroom) {
     staffId: staff._id,  // Explicitly include staffId
     role: "ShowroomStaff",
     name: `${staff.name}`,
-    showroomId: showroom._id
+    showroomId: showroom._id || null
   }, process.env.JWT_SECRET, { expiresIn: '24h' });
 
   return res.status(200).json({
@@ -747,8 +751,9 @@ function staffLoginReply(res, staff, showroom) {
     staffId: staff._id.toString(),
     role: "Staff",
     name: staff.name,
-    showroomId: String(showroom._id),
+    showroomId: showroom._id ? String(showroom._id) : '',
     showroomName: showroom.name || '',
+    notListed: !showroom._id,
     success: true,
     message: "Successfully logged in"
   });
@@ -807,48 +812,78 @@ exports.staffVerifyOtp = async (req, res) => {
 
 exports.showroomStaffSignup = async (req, res) => {
   try {
-    const { name, designation, showroomId } = req.body;
-    const phoneNumber = String(req.body.phone || '').replace(/\D/g, '').slice(-10);
-    const whatsappNumber = String(req.body.whatsappNumber || '').replace(/\D/g, '').slice(-10) || phoneNumber; // WhatsApp is required in the record
+    const name = String(req.body.name || '').trim();
+    const designation = String(req.body.designation || '').trim() || 'Staff';
+    const showroomId = String(req.body.showroomId || '').trim();
+    const notListed = req.body.notListed === true || req.body.notListed === 'true' || !showroomId;
+    const notListedShowroomName = String(req.body.notListedShowroomName || req.body.showroomName || '').trim();
+    const notListedPlace = String(req.body.place || req.body.notListedPlace || '').trim();
+    const phoneNumber = String(req.body.phone || req.body.phoneNumber || '').replace(/\D/g, '').slice(-10);
+    const whatsappNumber = String(req.body.whatsappNumber || '').replace(/\D/g, '').slice(-10) || phoneNumber;
 
-    if (!name || !phoneNumber || !designation || !showroomId) {
-      return res.status(400).json({ message: "All required fields must be provided." });
-    }
-    if (phoneNumber.length !== 10) {
-      return res.status(400).json({ message: "Enter a valid 10-digit mobile number" });
-    }
-    if (!mongoose.isValidObjectId(showroomId) || !(await Showroom.exists({ _id: showroomId }))) {
-      return res.status(400).json({ message: "Showroom not found. Please open the sign-up link your showroom shared." });
+    if (!name) return res.status(400).json({ message: "Name is not filled." });
+    if (phoneNumber.length !== 10) return res.status(400).json({ message: "Enter a valid 10-digit mobile number." });
+
+    let linkedShowroom = null;
+    if (!notListed) {
+      if (!mongoose.isValidObjectId(showroomId) || !(linkedShowroom = await Showroom.findById(showroomId).select('_id name').lean())) {
+        return res.status(400).json({ message: "Selected showroom / service centre was not found. Pick it again from the list." });
+      }
+    } else if (notListedShowroomName.length < 2) {
+      return res.status(400).json({ message: "Service centre name is not filled." });
     }
 
-    // Check if user already exists at this showroom
-    const existingUser = await ShowroomStaff.findOne({ phoneNumber: Number(phoneNumber), showroomId });
+    // Same number already signed up for the same place: ask them to sign in
+    const existingUser = await ShowroomStaff.findOne(
+      linkedShowroom
+        ? { phoneNumber: Number(phoneNumber), showroomId: linkedShowroom._id }
+        : { phoneNumber: Number(phoneNumber), showroomId: null }
+    ).lean();
     if (existingUser) {
-      return res.status(400).json({ message: "User already exists" });
+      return res.status(400).json({ message: "This number is already registered. Please sign in." });
     }
 
-    const newUser = new ShowroomStaff({
+    const newUser = await ShowroomStaff.create({
       name,
       phoneNumber,
       whatsappNumber,
       designation,
-      showroomId
+      ...(linkedShowroom
+        ? { showroomId: linkedShowroom._id }
+        : { notListedShowroomName, notListedPlace }),
+      signupSource: req.body.fromLink ? 'link' : 'app',
     });
-
-    await newUser.save();
 
     return res.status(201).json({ message: "Signup successful", data: newUser });
   } catch (error) {
-    console.error("Error in showroom staff signup:", error);
-
-    // Handle specific errors
+    console.error("Error in service centre signup:", error);
     if (error.name === "ValidationError") {
-      return res.status(400).json({ message: error.message });
+      const first = Object.values(error.errors || {})[0];
+      return res.status(400).json({ message: first?.message || error.message });
     }
-
     return res.status(500).json({ message: "Internal Server Error. Please try again later." });
   }
 }
+
+// GET /showroom/public-list — names and places for the sign-up screen (no login needed, no phone numbers)
+exports.publicShowroomList = async (req, res) => {
+  try {
+    const list = await Showroom.find({})
+      .select('name location district state')
+      .sort({ name: 1 })
+      .limit(3000)
+      .lean();
+    res.set('Cache-Control', 'public, max-age=600');
+    return res.status(200).json({
+      success: true,
+      data: list.map((s) => ({ _id: s._id, name: s.name, place: s.district || s.location || '', location: s.location || '' })),
+    });
+  } catch (error) {
+    console.error('publicShowroomList error:', error);
+    return res.status(500).json({ success: false, message: 'Could not load the list.' });
+  }
+};
+
 // Add new staff member
 exports.addStaffMember = async (req, res) => {
   try {

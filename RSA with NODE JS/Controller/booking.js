@@ -192,7 +192,7 @@ if (newBooking.isWhatsappBooking) {
         });
     } catch (error) {
 
-        routeLogger.FATAL({
+        routeLogger.error({
             fileNumber: bookingData.fileNumber,
             doneBy: req.user || 'unknown'
         }, 'New Booking created failed.');
@@ -216,23 +216,60 @@ if (newBooking.isWhatsappBooking) {
 // Controller/booking.js - Updated version
 exports.addBookingForShowroom = async (req, res) => {
     let bookingData = req.body;
+    // (declared outside try so the error handler below can use it too)
+    const routeLogger = LoggerFactory.createChildLogger({
+        route: '/booking/showroom/add-booking',
+        handler: 'addBookingForShowroom',
+    });
     try {
-
-        const routeLogger = LoggerFactory.createChildLogger({
-            route: '/booking/showroom/add-booking',
-            handler: 'addBookingForShowroom',
-        });
+        // Customer phone is the only required field
+        const mob1 = String(bookingData.mob1 || '').replace(/\D/g, '').slice(-10);
+        if (mob1.length !== 10) {
+            return res.status(400).json({ success: false, message: 'Customer phone number is not filled (10 digits).' });
+        }
+        bookingData = {
+            ...bookingData,
+            mob1,
+            customerName: String(bookingData.customerName || '').trim(),
+            customerVehicleNumber: String(bookingData.customerVehicleNumber || '').trim().toUpperCase(),
+            fileNumber: String(bookingData.fileNumber || '').trim() || `SC-${Date.now().toString().slice(-8)}`,
+        };
 
         // Showroom staff always book for their own showroom (older app builds send one fixed showroom id)
+        let staffDoc = null;
         if (req.user?.role === 'ShowroomStaff') {
-            const own = req.user.showroomId || (await ShowroomStaff.findById(req.user.id).select('showroomId').lean())?.showroomId;
+            staffDoc = await ShowroomStaff.findById(req.user.id).select('name showroomId notListedShowroomName notListedPlace').lean();
+            const own = staffDoc?.showroomId || req.user.showroomId;
             if (own) bookingData = { ...bookingData, showroom: own };
+            else delete bookingData.showroom;
+        }
+
+        // Service centre that signed up as "not in the list": book without a linked showroom
+        if (staffDoc && !staffDoc.showroomId) {
+            const placeNote = [staffDoc.notListedShowroomName, staffDoc.notListedPlace].filter(Boolean).join(', ');
+            const newBooking = await Booking.create({
+                ...bookingData,
+                comments: [bookingData.comments, placeNote ? `Service centre (not in list): ${placeNote}` : ''].filter(Boolean).join(' — '),
+                bookedBy: `Service centre: ${staffDoc.name}${placeNote ? ` (${placeNote})` : ''}`,
+                bookedByModel: 'ShowroomStaff',
+                createdBy: req.user._id || req.user.id,
+                showroomStaff: staffDoc._id,
+            });
+            routeLogger.info({ fileNumber: newBooking.fileNumber, doneBy: req.user || 'unknown' }, 'Booking from a service centre not in the list');
+            res.status(201).json({ message: 'Booking created successfully', booking: newBooking });
+            process.nextTick(async () => {
+                try {
+                    const populatedBooking = await Booking.findById(newBooking._id).populate('baselocation company driver provider showroom showroomStaff').lean();
+                    if (populatedBooking) io.emit("newChanges", { type: 'newBooking', bookingId: newBooking._id, newBooking: populatedBooking });
+                } catch (err) { console.error("Failed to populate and emit:", err.message); }
+            });
+            return;
         }
 
         const showroomData = await Showroom.findById(bookingData.showroom).lean();
 
         if (!showroomData) {
-            routeLogger.FATAL({
+            routeLogger.error({
                 fileNumber: bookingData.fileNumber,
                 doneBy: req.user || 'unknown'
             }, 'New Booking created failed.Showroom not found. Please try another showroom');
@@ -257,7 +294,7 @@ exports.addBookingForShowroom = async (req, res) => {
             ...bookingData,
             dropoffLocation: showroomData.location,
             dropoffLatitudeAndLongitude: showroomData.latitudeAndLongitude,
-            bookedBy: bookedByModel === 'ShowroomStaff' ? `Staff: ${showroomStaff?.name}` : "Showroom",
+            bookedBy: bookedByModel === 'ShowroomStaff' ? `Service centre: ${showroomStaff?.name}` : "Showroom",
             bookedByModel: bookedByModel,
             createdBy: req.user._id || req.user.id,
             // Add showroom staff reference if it's a staff member
@@ -298,7 +335,7 @@ exports.addBookingForShowroom = async (req, res) => {
         });
     } catch (error) {
 
-        routeLogger.FATAL({
+        routeLogger.error({
             fileNumber: bookingData.fileNumber,
             doneBy: req.user || 'unknown'
         }, 'New Booking created failed.');
@@ -347,7 +384,7 @@ exports.addBookingForShowroomStaff = async (req, res) => {
         // Get showroom data from staff's showroomId
         const showroomData = await Showroom.findById(showroomStaff.showroomId).lean();
         if (!showroomData) {
-            routeLogger.FATAL({
+            routeLogger.error({
                 fileNumber: bookingData.fileNumber,
                 staffId: req.user.id
             }, 'Showroom not found for staff.');
@@ -2406,8 +2443,9 @@ exports.updateFilenumber = async (req, res) => {
  * Points come from the Points settings (Rewards page): showRoomBookingPoint / showRoomStaffBookingPoint.
  */
 async function awardShowroomBookingPoints(booking) {
-    if (!booking || !booking.showroom) return;
+    if (!booking) return;
     if (!['Showroom', 'ShowroomStaff'].includes(booking.bookedByModel)) return;
+    if (!booking.showroom && booking.bookedByModel !== 'ShowroomStaff') return;
     const Points = require('../Model/points');
     const settings = await Points.findOne().lean();
     const showroomPts = Number(settings?.showRoomBookingPoint) || 0;
@@ -2422,13 +2460,16 @@ async function awardShowroomBookingPoints(booking) {
     ).setOptions({ _includeHidden: true });
     if (!claimed) return;
 
+    const { recordPoints } = require('../services/rewardLedger');
     const showroomId = booking.showroom?._id || booking.showroom;
-    if (showroomPts) {
+    if (showroomPts && showroomId) {
         await Showroom.updateOne({ _id: showroomId }, { $inc: { rewardPoints: showroomPts } });
+        await recordPoints({ userModel: 'Showroom', user: showroomId, points: showroomPts, kind: 'booking', booking: booking._id, fileNumber: booking.fileNumber, note: 'Booking verified' });
     }
     const staffId = booking.bookedByModel === 'ShowroomStaff' ? (booking.showroomStaff?._id || booking.showroomStaff || booking.createdBy) : null;
     if (staffPts && staffId && mongoose.Types.ObjectId.isValid(String(staffId))) {
         await ShowroomStaff.updateOne({ _id: staffId }, { $inc: { rewardPoints: staffPts } });
+        await recordPoints({ userModel: 'ShowroomStaff', user: staffId, points: staffPts, kind: 'booking', booking: booking._id, fileNumber: booking.fileNumber, note: 'Booking verified' });
     }
 }
 exports.awardShowroomBookingPoints = awardShowroomBookingPoints;
@@ -2448,7 +2489,10 @@ async function awardDriverAndExecutivePoints(booking) {
     if (driverPts && driverId && mongoose.Types.ObjectId.isValid(String(driverId))) {
         const claimed = await Booking.findOneAndUpdate({ _id: booking._id, driverPointsAwarded: { $ne: true } }, { $set: { driverPointsAwarded: true } })
             .setOptions({ _includeHidden: true });
-        if (claimed) await Driver.updateOne({ _id: driverId }, { $inc: { rewardPoints: driverPts } });
+        if (claimed) {
+            await Driver.updateOne({ _id: driverId }, { $inc: { rewardPoints: driverPts } });
+            await require('../services/rewardLedger').recordPoints({ userModel: 'Driver', user: driverId, points: driverPts, kind: 'booking', booking: booking._id, fileNumber: booking.fileNumber, note: 'Case verified' });
+        }
     }
 
     const showroomId = booking.showroom?._id || booking.showroom;
@@ -2457,7 +2501,10 @@ async function awardDriverAndExecutivePoints(booking) {
         if (sr?.addedBy && mongoose.Types.ObjectId.isValid(String(sr.addedBy))) {
             const claimed = await Booking.findOneAndUpdate({ _id: booking._id, executivePointsAwarded: { $ne: true } }, { $set: { executivePointsAwarded: true } })
                 .setOptions({ _includeHidden: true });
-            if (claimed) await require('../Model/executive').updateOne({ _id: sr.addedBy }, { $inc: { rewardPoints: execPts } });
+            if (claimed) {
+                await require('../Model/executive').updateOne({ _id: sr.addedBy }, { $inc: { rewardPoints: execPts } });
+                await require('../services/rewardLedger').recordPoints({ userModel: 'Executive', user: sr.addedBy, points: execPts, kind: 'booking', booking: booking._id, fileNumber: booking.fileNumber, note: 'Booking from your showroom verified' });
+            }
         }
     }
 }
@@ -2848,6 +2895,11 @@ exports.postFeedback = async (req, res) => {
                     { $inc: { rewardPoints: pointsDelta } },
                     { new: true }
                 );
+                await require('../services/rewardLedger').recordPoints({
+                    userModel: 'Driver', user: booking.driver, points: pointsDelta, kind: 'feedback',
+                    booking: booking._id, fileNumber: booking.fileNumber,
+                    note: firstFeedback ? 'Customer feedback points' : 'Customer feedback changed',
+                });
             }
         }
 
@@ -3869,14 +3921,22 @@ exports.getBookingsForShowroom = async (req, res) => {
 
 exports.getBookingsForShowroomStaff = async (req, res) => {
     try {
-        const { status, search, page = 1, limit = 10 } = req.query;
+        const { status, search, group, page = 1, limit = 10 } = req.query;
         const staffId = new mongoose.Types.ObjectId(req.user.id);
 
         // Build query with proper status handling
         const query = { createdBy: staffId };
 
-        // Handle status (array or single value)
-        if (status) {
+        // Service Centre app tabs
+        const GROUPS = {
+            pending: ['Booking Added', 'Scheduled', 'called to customer', 'Order Received'],
+            ongoing: ['On the way to pickup location', 'Vehicle Picked', 'Vehicle Confirmed', 'On the way to dropoff location', 'Vehicle Dropped'],
+            completed: ['Order Completed'],
+            cancelled: ['Cancelled', 'Rejected'],
+        };
+        if (group && GROUPS[group]) {
+            query.status = { $in: GROUPS[group] };
+        } else if (status) {
             if (Array.isArray(status)) {
                 query.status = { $ne: "Order Completed" };
             } else {
@@ -3895,7 +3955,16 @@ exports.getBookingsForShowroomStaff = async (req, res) => {
             ];
         }
 
-        console.log("Final query:", JSON.stringify(query, null, 2));
+        // counts for the app's home screen / tabs (only when asked, it is one small query)
+        let counts;
+        if (req.query.withCounts === 'true' || req.query.withCounts === true) {
+            const rows = await Booking.aggregate([
+                { $match: { createdBy: staffId } },
+                { $group: { _id: '$status', n: { $sum: 1 } } },
+            ]);
+            const by = Object.fromEntries(rows.map((r) => [r._id, r.n]));
+            counts = Object.fromEntries(Object.entries(GROUPS).map(([k, list]) => [k, list.reduce((t, st) => t + (by[st] || 0), 0)]));
+        }
 
         // Execute queries
         const [total, bookings] = await Promise.all([
@@ -3942,7 +4011,8 @@ exports.getBookingsForShowroomStaff = async (req, res) => {
                     page: parseInt(page, 10),
                     limit: parseInt(limit, 10),
                     totalPages: Math.ceil(total / parseInt(limit, 10))
-                }
+                },
+                ...(counts ? { counts } : {})
             }
         });
 

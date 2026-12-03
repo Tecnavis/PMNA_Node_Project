@@ -9,8 +9,8 @@ const NAV = [
     { to: '/addbook', label: 'New booking', icon: CalendarPlus },
     { to: '/showrm', label: 'Bookings', icon: ClipboardList },
     { to: '/home', label: 'Completed', icon: CheckCircle2 },
-    { to: '/staff', label: 'Staff', icon: Users },
-    { to: '/showrm/qr', label: 'Staff QR', icon: QrCode },
+    { to: '/staff', label: 'Service centre', icon: Users },
+    { to: '/showrm/qr', label: 'Service centre QR', icon: QrCode },
     { to: '/report', label: 'Cash report', icon: Wallet },
     { to: '/statement', label: 'Monthly statement', icon: FileText },
 ];

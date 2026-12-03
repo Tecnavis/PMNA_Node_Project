@@ -273,7 +273,7 @@ const ShowRoomDetails: React.FC = () => {
                                     Sign In
                                 </button>
                             </form>
-                            <p className="text-center text-gray-700 mt-3">Are you a new staff?</p>
+                            <p className="text-center text-gray-700 mt-3">New service centre user?</p>
                             <button
                                 onClick={() => setIsSignIn(false)}
                                 className="w-full py-2 border border-gray-500 text-gray-700 rounded-lg hover:bg-gray-100 transition"

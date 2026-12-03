@@ -59,7 +59,9 @@ const RULES = [
     // rewards
     [['POST'], /^\/reward\/?$/, { roles: ADMIN_SITE }],
     [['PUT', 'DELETE'], new RegExp(`^/reward/${ID}/?$`), { roles: ADMIN_SITE }],
-    [['PATCH'], /^\/reward\/(approve|reject)-redeem\/[^/]+\/?$/, { roles: ADMIN_SITE }],
+    [['PATCH'], /^\/reward\/(approve|reject|dispatch|deliver)-redeem\/[^/]+\/?$/, { roles: ADMIN_SITE }],
+    [['GET'], /^\/reward\/(pending-count|redeems)\/?$/, { roles: ADMIN_SITE }],
+    [['POST'], /^\/reward\/grant\/?$/, { roles: ['Admin'], strict: true }],   // + admin password check in the controller
     [['PATCH'], /^\/reward\/showroom-redeem\/[^/]+\/?$/, { roles: ADMIN_SITE }],
     [['PUT'], /^\/point(\/showroom)?\/?$/, { roles: ADMIN_SITE }],
 

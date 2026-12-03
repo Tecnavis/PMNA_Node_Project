@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { axiosInstance, BASE_URL } from '../../config/axiosConfig';
 import IconEye from '../../components/Icon/IconEye';
+import { GrantPointsModal, PointsHistoryModal } from './PointsActions';
+import { ROLES } from '../../constants/roles';
 
 import { useListControls, Pager } from '../../components/ui/ListControls';
 // Kept for other files that import it
@@ -15,7 +17,7 @@ export interface Staff {
 }
 
 type Tab = 'Driver' | 'Showroom' | 'ShowroomStaff' | 'Executive';
-const TAB_LABEL: Record<Tab, string> = { Driver: 'Drivers', Showroom: 'Showrooms', ShowroomStaff: 'Showroom staff', Executive: 'Marketing executives' };
+const TAB_LABEL: Record<Tab, string> = { Driver: 'Drivers', Showroom: 'Showrooms', ShowroomStaff: 'Service centres', Executive: 'Marketing executives' };
 const TABS = Object.keys(TAB_LABEL) as Tab[];
 
 type Row = { _id: string; name: string; rewardPoints: number; extra?: string; count?: number };
@@ -23,8 +25,8 @@ type ListState = { rows: Row[]; loading: boolean; error: string };
 
 type Settings = { showroom: string; showroomStaff: string; driver: string; executiveBooking: string; executiveVisit: string };
 const SETTING_FIELDS: { key: keyof Settings; api: string; label: string; hint: string; group: string }[] = [
-    { key: 'showroom', api: 'showroomBookingPoints', label: 'Showroom gets', hint: 'per booking made by the showroom or its staff', group: 'Showrooms' },
-    { key: 'showroomStaff', api: 'showroomStaffBookingPoints', label: 'Showroom staff who booked gets', hint: 'per booking they made', group: 'Showrooms' },
+    { key: 'showroom', api: 'showroomBookingPoints', label: 'Showroom gets', hint: 'per booking made by the showroom or its service centre users', group: 'Showrooms' },
+    { key: 'showroomStaff', api: 'showroomStaffBookingPoints', label: 'Service centre user who booked gets', hint: 'per booking they made in the RSA Service Centre app', group: 'Showrooms' },
     { key: 'driver', api: 'driverBookingPoint', label: 'Driver gets', hint: 'per case they completed (plus customer-feedback points)', group: 'Drivers' },
     { key: 'executiveBooking', api: 'executiveBookingPoint', label: 'Executive gets', hint: 'per booking from a showroom they added', group: 'Marketing executives' },
     { key: 'executiveVisit', api: 'executiveVisitPoint', label: 'Executive gets', hint: 'per monthly showroom visit verified', group: 'Marketing executives' },
@@ -44,6 +46,9 @@ function Rewards() {
     const [settingsError, setSettingsError] = useState('');
     const [saving, setSaving] = useState(false);
     const [pendingRedeems, setPendingRedeems] = useState<number | null>(null);
+    const isAdmin = (localStorage.getItem('role') || '').toLowerCase() === ROLES.ADMIN;
+    const [historyFor, setHistoryFor] = useState<Row | null>(null);
+    const [grantFor, setGrantFor] = useState<Row | null>(null);
 
     const setList = (t: Tab, patch: Partial<ListState>) => setLists((l) => ({ ...l, [t]: { ...l[t], ...patch } }));
 
@@ -60,7 +65,7 @@ function Rewards() {
             axiosInstance.get(`${BASE_URL}/showroom/showroom-staff`, { timeout: 30000 }),
         ]).then(([s, st]) => {
             const staffRaw = st.status === 'fulfilled' ? (Array.isArray(st.value.data?.data) ? st.value.data.data : Array.isArray(st.value.data) ? st.value.data : []) : [];
-            const staff = staffRaw.map((x: any) => ({ _id: x._id, name: x.name, rewardPoints: num(x.rewardPoints), extra: x.showroomId?.name || '', showroomId: String(x.showroomId?._id || x.showroomId || '') }));
+            const staff = staffRaw.map((x: any) => ({ _id: x._id, name: x.name, rewardPoints: num(x.rewardPoints), extra: x.showroomId?.name || (x.notListedShowroomName ? `${x.notListedShowroomName}${x.notListedPlace ? `, ${x.notListedPlace}` : ''} (not in list)` : ''), showroomId: String(x.showroomId?._id || x.showroomId || '') }));
             setList('ShowroomStaff', st.status === 'fulfilled' ? { loading: false, rows: staff } : { loading: false, error: errText(st.reason) });
             if (s.status === 'fulfilled') {
                 const raw = Array.isArray(s.value.data) ? s.value.data : s.value.data?.data || [];
@@ -193,7 +198,7 @@ function Rewards() {
                             </li>
                         ))}
                     </ul>
-                    <p className="text-xs text-white-dark mt-3">A showroom can use up to half its points as a discount on a booking. Drivers, showroom staff and marketing executives redeem reward items in their apps.</p>
+                    <p className="text-xs text-white-dark mt-3">A showroom can use up to half its points as a discount on a booking. Drivers, service centres and marketing executives redeem reward items in their apps; items are couriered to the address they give.</p>
                 </div>
             </div>
 
@@ -215,33 +220,43 @@ function Rewards() {
                         <thead>
                             <tr>
                                 <th>Name</th>
-                                {tab === 'ShowroomStaff' && <th>Showroom</th>}
-                                {tab === 'Showroom' && <th>Staff</th>}
+                                {tab === 'ShowroomStaff' && <th>Showroom / service centre</th>}
+                                {tab === 'Showroom' && <th>Service centre users</th>}
                                 {tab === 'Executive' && <th>Phone</th>}
                                 <th className="text-right">Points</th>
-                                <th className="text-center w-24">History</th>
+                                <th className="text-center">Points history</th>
+                                <th className="text-center w-24">Redemptions</th>
+                                {isAdmin && <th className="text-center">Give points</th>}
                             </tr>
                         </thead>
                         <tbody>
                             {current.loading ? (
-                                <tr><td colSpan={4} className="text-center py-8 text-white-dark">Loading…</td></tr>
+                                <tr><td colSpan={7} className="text-center py-8 text-white-dark">Loading…</td></tr>
                             ) : current.error ? (
-                                <tr><td colSpan={4} className="text-center py-8 text-danger">{current.error}. <button type="button" className="underline" onClick={load}>Try again</button></td></tr>
+                                <tr><td colSpan={7} className="text-center py-8 text-danger">{current.error}. <button type="button" className="underline" onClick={load}>Try again</button></td></tr>
                             ) : rows.length === 0 ? (
-                                <tr><td colSpan={4} className="text-center py-8 text-white-dark">Nothing to show</td></tr>
+                                <tr><td colSpan={7} className="text-center py-8 text-white-dark">Nothing to show</td></tr>
                             ) : (
                                 paged.pageRows.map((r) => (
                                     <tr key={r._id}>
                                         <td className="font-medium">{r.name || '—'}</td>
-                                        {tab === 'ShowroomStaff' && <td>{r.extra || '—'}</td>}
+                                        {tab === 'ShowroomStaff' && <td className={r.extra?.endsWith('(not in list)') ? 'text-warning' : ''}>{r.extra || '—'}</td>}
                                         {tab === 'Showroom' && <td>{r.count || 0}</td>}
                                         {tab === 'Executive' && <td>{r.extra || '—'}</td>}
                                         <td className="text-right font-semibold">{r.rewardPoints.toLocaleString('en-IN')}</td>
+                                        <td className="text-center">
+                                            <button type="button" className="btn btn-sm btn-outline-primary mx-auto" onClick={() => setHistoryFor(r)}>View</button>
+                                        </td>
                                         <td className="text-center">
                                             <button type="button" title="Redemption history" onClick={() => navigate(`/reward-details?userType=${tab}&id=${r._id}`)}>
                                                 <IconEye className="text-primary m-auto" />
                                             </button>
                                         </td>
+                                        {isAdmin && (
+                                            <td className="text-center">
+                                                <button type="button" className="btn btn-sm btn-success mx-auto" onClick={() => setGrantFor(r)}>+ / − Points</button>
+                                            </td>
+                                        )}
                                     </tr>
                                 ))
                             )}
@@ -250,6 +265,21 @@ function Rewards() {
                 </div>
                 <Pager {...paged.pager} />
             </div>
+
+            {historyFor && <PointsHistoryModal userType={tab} userId={historyFor._id} name={historyFor.name} onClose={() => setHistoryFor(null)} />}
+            {grantFor && (
+                <GrantPointsModal
+                    userType={tab}
+                    userId={grantFor._id}
+                    name={grantFor.name}
+                    currentPoints={grantFor.rewardPoints}
+                    onClose={() => setGrantFor(null)}
+                    onDone={(bal) => {
+                        setLists((l) => ({ ...l, [tab]: { ...l[tab], rows: l[tab].rows.map((x) => (x._id === grantFor._id ? { ...x, rewardPoints: bal } : x)) } }));
+                        setGrantFor(null);
+                    }}
+                />
+            )}
         </div>
     );
 }

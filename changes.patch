@@ -1,0 +1,2852 @@
+diff --git a/RSA Frontend/src/pages/Index.tsx b/RSA Frontend/src/pages/Index.tsx
+index e6d2de9..f660283 100644
+--- a/RSA Frontend/src/pages/Index.tsx	
++++ b/RSA Frontend/src/pages/Index.tsx	
+@@ -66,6 +66,8 @@ const Index = () => {
+     const [exceededRecords, setExceededRecords] = useState<VehicleRecord[]>([]);
+     const [board, setBoard] = useState<BoardData | null>(null);
+     const [approvals, setApprovals] = useState<ApprovalsData | null>(null);
++    // reward redemption requests waiting for the office (dashboard alert)
++    const [rewardAlert, setRewardAlert] = useState<{ pending: number; toSend: number } | null>(null);
+     const [live, setLive] = useState<LiveData | null>(null);
+     const [today, setToday] = useState<SummaryData | null>(null);
+     const [trend, setTrend] = useState<TrendPoint[]>([]);
+@@ -156,6 +158,9 @@ const Index = () => {
+         ]);
+         const [b, a, l, s, t] = results;
+         fetchRecommendations().then(setRecs).catch(() => setRecs((x) => x || []));
++        axios.get(`${BASE_URL}/reward/pending-count`, { timeout: 15000 })
++            .then((r) => setRewardAlert({ pending: Number(r.data?.pending) || 0, toSend: Number(r.data?.toSend) || 0 }))
++            .catch(() => setRewardAlert(null)); // no access or offline: just hide the alert
+         if (b.status === 'fulfilled') setBoard(b.value);
+         if (a.status === 'fulfilled') setApprovals(a.value);
+         if (l.status === 'fulfilled') setLive(l.value);
+@@ -261,6 +266,26 @@ const Index = () => {
+                     <p className="text-sm text-[#5d6375] dark:text-white-dark">Here's what needs your attention across today's operation.</p>
+                 </div>
+                 <div className="flex flex-wrap items-center gap-2">
++                    {rewardAlert && rewardAlert.pending + rewardAlert.toSend > 0 && (
++                        <Link
++                            to="/redeems"
++                            title="Reward redemption requests"
++                            className="flex items-center gap-2 rounded-full bg-warning/15 px-3 py-2 text-sm font-semibold text-[#111318] hover:bg-warning/25 dark:text-white"
++                        >
++                            <span className="relative flex h-2.5 w-2.5">
++                                {rewardAlert.pending > 0 && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-warning opacity-60" />}
++                                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-warning" />
++                            </span>
++                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1" /><path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5" /></svg>
++                            {rewardAlert.pending > 0 ? `${rewardAlert.pending} reward request${rewardAlert.pending === 1 ? '' : 's'}` : 'Rewards'}
++                            {rewardAlert.toSend > 0 && (
++                                <>
++                                    <span className="text-[#b9bdc9]">|</span>
++                                    <span className="text-warning">{rewardAlert.toSend} to send</span>
++                                </>
++                            )}
++                        </Link>
++                    )}
+                     <Link to="/operations" className="flex items-center gap-2 rounded-full bg-primary-light px-3 py-2 text-sm font-semibold text-[#111318] dark:bg-primary/15 dark:text-white">
+                         <span className="relative flex h-2.5 w-2.5">
+                             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />
+diff --git a/RSA Frontend/src/pages/Reports/ServiceCenterBookings.tsx b/RSA Frontend/src/pages/Reports/ServiceCenterBookings.tsx
+index 1c5419f..9b103c3 100644
+--- a/RSA Frontend/src/pages/Reports/ServiceCenterBookings.tsx	
++++ b/RSA Frontend/src/pages/Reports/ServiceCenterBookings.tsx	
+@@ -8,6 +8,7 @@ import { GrNext, GrPrevious } from 'react-icons/gr';
+ import { getImageUrl } from '../../utils/imageUrl';
+ 
+ import { DebouncedSearch } from '../../components/ui/ListControls';
++import ShowroomInsights from './ShowroomInsights';
+ interface ShowroomBookingStats {
+   _id: string;
+   name: string;
+@@ -326,10 +327,12 @@ const ServiceCenterBookings = () => {
+ 
+   return (
+     <div>
++      {/* Advanced view: filters, top showrooms, service centre users, trend */}
++      <ShowroomInsights />
+       <div className="panel mt-6">
+         {/* Header with Search and Print Button */}
+         <div className="flex md:items-center md:flex-row flex-col mb-5 gap-5">
+-          <h5 className="font-semibold text-lg dark:text-white-light">Showroom Bookings Report</h5>
++          <h5 className="font-semibold text-lg dark:text-white-light">All showrooms — bookings and follow-up</h5>
+           <div className="ltr:ml-auto rtl:mr-auto flex flex-wrap gap-4">
+             <DebouncedSearch className="form-input w-auto" placeholder="Search showrooms…" value={searchTerm} onSearch={setSearchTerm} />
+             
+diff --git a/RSA Frontend/src/pages/Reports/ShowroomInsights.tsx b/RSA Frontend/src/pages/Reports/ShowroomInsights.tsx
+new file mode 100644
+index 0000000..7015a86
+--- /dev/null
++++ b/RSA Frontend/src/pages/Reports/ShowroomInsights.tsx	
+@@ -0,0 +1,302 @@
++// Advanced part of the Showroom Bookings Report: date / district / source / status filters,
++// headline figures, daily trend, top showrooms, top service centre users, top service types.
++import { useEffect, useMemo, useState } from 'react';
++import { useNavigate } from 'react-router-dom';
++import { axiosInstance, BASE_URL } from '../../config/axiosConfig';
++
++type Range = '7d' | '30d' | 'month' | 'lastMonth' | '90d' | 'custom';
++const RANGE_LABEL: Record<Range, string> = { '7d': '7 days', '30d': '30 days', month: 'This month', lastMonth: 'Last month', '90d': '3 months', custom: 'Custom' };
++
++const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
++function rangeDates(r: Range, custom: { from: string; to: string }) {
++    const today = new Date();
++    const back = (n: number) => { const d = new Date(today); d.setDate(d.getDate() - n + 1); return d; };
++    switch (r) {
++        case '7d': return { from: ymd(back(7)), to: ymd(today) };
++        case '30d': return { from: ymd(back(30)), to: ymd(today) };
++        case '90d': return { from: ymd(back(90)), to: ymd(today) };
++        case 'month': return { from: ymd(new Date(today.getFullYear(), today.getMonth(), 1)), to: ymd(today) };
++        case 'lastMonth': return { from: ymd(new Date(today.getFullYear(), today.getMonth() - 1, 1)), to: ymd(new Date(today.getFullYear(), today.getMonth(), 0)) };
++        default: return custom;
++    }
++}
++const inr = (n: number) => '₹' + (Number(n) || 0).toLocaleString('en-IN');
++const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
++const fmtDay = (d?: string) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '');
++
++type Data = {
++    summary: { bookings: number; completed: number; cancelled: number; amount: number; fromServiceCentre: number; fromShowroom: number; activeShowrooms: number; totalShowrooms: number };
++    showrooms: { _id: string; name: string; district?: string; location?: string; bookings: number; completed: number; cancelled: number; amount: number; fromServiceCentre: number; last: string }[];
++    serviceCentreUsers: { _id: string; name: string; phone: string; showroom: string; bookings: number; completed: number; last: string; rewardPoints: number }[];
++    serviceTypes: { _id: string; name: string; bookings: number }[];
++    trend: { day: string; bookings: number }[];
++    districts: string[];
++};
++
++function TrendChart({ trend, from, to }: { trend: Data['trend']; from: string; to: string }) {
++    const [hover, setHover] = useState<number | null>(null);
++    // one bar per day, days with no bookings shown as 0
++    const days = useMemo(() => {
++        const out: { day: string; bookings: number }[] = [];
++        const map = Object.fromEntries(trend.map((t) => [t.day, t.bookings]));
++        const d = new Date(`${from}T00:00:00`);
++        const end = new Date(`${to}T00:00:00`);
++        let guard = 0;
++        while (d <= end && guard++ < 400) {
++            const k = ymd(d);
++            out.push({ day: k, bookings: map[k] || 0 });
++            d.setDate(d.getDate() + 1);
++        }
++        return out;
++    }, [trend, from, to]);
++    const max = Math.max(1, ...days.map((d) => d.bookings));
++    const W = 720, H = 160, padL = 28, padB = 20, plotH = H - padB - 8;
++    const slot = (W - padL) / Math.max(1, days.length);
++    const barW = Math.max(2, Math.min(18, slot - 2));
++    const ticks = [0, Math.ceil(max / 2), max];
++    return (
++        <div className="relative">
++            <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-40" role="img" aria-label={`Bookings per day, ${days.length} days, highest ${max}`}>
++                {ticks.map((t) => {
++                    const y = 8 + plotH - (t / max) * plotH;
++                    return (
++                        <g key={t}>
++                            <line x1={padL} x2={W} y1={y} y2={y} stroke="currentColor" className="text-[#e0e6ed] dark:text-[#1b2e4b]" strokeWidth={1} />
++                            <text x={padL - 6} y={y + 3} textAnchor="end" className="fill-[#888ea8] text-[10px]">{t}</text>
++                        </g>
++                    );
++                })}
++                {days.map((d, i) => {
++                    const h = (d.bookings / max) * plotH;
++                    const x = padL + i * slot + (slot - barW) / 2;
++                    const y = 8 + plotH - h;
++                    return (
++                        <g key={d.day} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
++                            <rect x={padL + i * slot} y={0} width={slot} height={H - padB} fill="transparent" />
++                            {h > 0 && <path d={`M${x},${y + h} V${y + Math.min(4, h)} Q${x},${y} ${x + Math.min(4, barW / 2)},${y} H${x + barW - Math.min(4, barW / 2)} Q${x + barW},${y} ${x + barW},${y + Math.min(4, h)} V${y + h} Z`} className={hover === i ? 'fill-[#2f47c9]' : 'fill-primary'} />}
++                        </g>
++                    );
++                })}
++                {days.length > 0 && [0, Math.floor(days.length / 2), days.length - 1].filter((v, i, a) => a.indexOf(v) === i).map((i) => (
++                    <text key={i} x={padL + i * slot + slot / 2} y={H - 4} textAnchor="middle" className="fill-[#888ea8] text-[10px]">{fmtDay(days[i].day)}</text>
++                ))}
++            </svg>
++            {hover !== null && days[hover] && (
++                <div className="pointer-events-none absolute -top-2 rounded-md bg-[#0e1726] px-2 py-1 text-xs text-white shadow" style={{ left: `${((padL + hover * slot + slot / 2) / W) * 100}%`, transform: 'translateX(-50%)' }}>
++                    {fmtDay(days[hover].day)}: <b>{days[hover].bookings}</b> booking{days[hover].bookings === 1 ? '' : 's'}
++                </div>
++            )}
++        </div>
++    );
++}
++
++export default function ShowroomInsights() {
++    const navigate = useNavigate();
++    const [range, setRange] = useState<Range>('30d');
++    const [custom, setCustom] = useState({ from: ymd(new Date(Date.now() - 29 * 864e5)), to: ymd(new Date()) });
++    const [district, setDistrict] = useState('');
++    const [source, setSource] = useState('all');
++    const [status, setStatus] = useState('all');
++    const [data, setData] = useState<Data | null>(null);
++    const [loading, setLoading] = useState(true);
++    const [error, setError] = useState('');
++    const [showAll, setShowAll] = useState(false);
++
++    const { from, to } = rangeDates(range, custom);
++
++    useEffect(() => {
++        if (!from || !to || from > to) { setError('"From" date must be before "To" date.'); return; }
++        let cancelled = false;
++        setLoading(true);
++        setError('');
++        axiosInstance
++            .get(`${BASE_URL}/reports/showroom-insights`, { params: { from, to, district: district || undefined, source, status }, timeout: 45000 })
++            .then((r) => { if (!cancelled) setData(r.data); })
++            .catch((e) => { if (!cancelled) setError(e?.response?.data?.message || 'Could not load the report.'); })
++            .finally(() => { if (!cancelled) setLoading(false); });
++        return () => { cancelled = true; };
++    }, [from, to, district, source, status]);
++
++    const s = data?.summary;
++    const top = data?.showrooms || [];
++    const maxTop = Math.max(1, ...top.map((x) => x.bookings));
++    const shown = showAll ? top : top.slice(0, 10);
++
++    const exportCsv = () => {
++        const head = ['Rank', 'Showroom', 'District', 'Bookings', 'Completed', 'Cancelled', 'From service centre app', 'Amount', 'Last booking'];
++        const lines = top.map((x, i) => [i + 1, x.name, x.district || '', x.bookings, x.completed, x.cancelled, x.fromServiceCentre, x.amount || 0, x.last ? new Date(x.last).toLocaleDateString('en-IN') : '']);
++        const csv = [head, ...lines].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
++        const a = document.createElement('a');
++        a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
++        a.download = `top-showrooms_${from}_to_${to}.csv`;
++        a.click();
++        URL.revokeObjectURL(a.href);
++    };
++
++    const chip = (active: boolean) => `px-3 h-9 text-xs font-semibold whitespace-nowrap ${active ? 'bg-primary text-white' : 'bg-white dark:bg-[#1b2e4b] text-[#515365] dark:text-white-dark'}`;
++
++    return (
++        <div className="panel mt-6 space-y-5">
++            <div className="flex flex-wrap items-start justify-between gap-3">
++                <div>
++                    <h5 className="text-lg font-semibold dark:text-white-light">Showroom performance</h5>
++                    <p className="text-xs text-white-dark">{from} to {to}{district ? ` · ${district}` : ''} · bookings linked to a showroom</p>
++                </div>
++                <button type="button" className="btn btn-sm btn-outline-success" onClick={exportCsv} disabled={!top.length}>Export top showrooms (CSV)</button>
++            </div>
++
++            {/* filters: one row */}
++            <div className="flex flex-wrap items-center gap-2">
++                <div className="flex overflow-hidden rounded-full border border-[#e0e6ed] dark:border-[#253b5c]">
++                    {(Object.keys(RANGE_LABEL) as Range[]).map((r) => (
++                        <button key={r} type="button" className={chip(range === r)} onClick={() => setRange(r)}>{RANGE_LABEL[r]}</button>
++                    ))}
++                </div>
++                {range === 'custom' && (
++                    <>
++                        <input type="date" className="form-input h-9 w-40 py-0" value={custom.from} max={custom.to} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} aria-label="From date" />
++                        <input type="date" className="form-input h-9 w-40 py-0" value={custom.to} min={custom.from} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} aria-label="To date" />
++                    </>
++                )}
++                <select className="form-select h-9 w-auto py-0" value={district} onChange={(e) => setDistrict(e.target.value)} aria-label="District">
++                    <option value="">All districts</option>
++                    {(data?.districts || []).map((d) => <option key={d} value={d}>{d}</option>)}
++                </select>
++                <select className="form-select h-9 w-auto py-0" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Booked from">
++                    <option value="all">Booked from: all</option>
++                    <option value="service-centre">Service centre app</option>
++                    <option value="showroom">Showroom login</option>
++                    <option value="office">Office / other</option>
++                </select>
++                <select className="form-select h-9 w-auto py-0" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
++                    <option value="all">Status: all</option>
++                    <option value="completed">Completed</option>
++                    <option value="open">Open</option>
++                    <option value="cancelled">Cancelled / rejected</option>
++                </select>
++                {loading && <span className="text-xs text-white-dark">Loading…</span>}
++            </div>
++
++            {error && <p className="text-danger">{error}</p>}
++
++            {s && (
++                <>
++                    {/* headline figures */}
++                    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
++                        {[
++                            { label: 'Bookings', value: s.bookings.toLocaleString('en-IN') },
++                            { label: 'Completed', value: `${s.completed.toLocaleString('en-IN')}`, sub: `${pct(s.completed, s.bookings)}% of bookings` },
++                            { label: 'Cancelled / rejected', value: s.cancelled.toLocaleString('en-IN'), sub: `${pct(s.cancelled, s.bookings)}%` },
++                            { label: 'Active showrooms', value: `${s.activeShowrooms} / ${s.totalShowrooms}`, sub: `${s.totalShowrooms - s.activeShowrooms} with no booking` },
++                            { label: 'From service centre app', value: s.fromServiceCentre.toLocaleString('en-IN'), sub: `${pct(s.fromServiceCentre, s.bookings)}% of bookings` },
++                            { label: 'Billed amount', value: inr(s.amount) },
++                        ].map((k) => (
++                            <div key={k.label} className="rounded-lg border border-[#ebedf2] p-3 dark:border-[#1b2e4b]">
++                                <div className="text-xs text-white-dark">{k.label}</div>
++                                <div className="text-xl font-bold">{k.value}</div>
++                                {k.sub && <div className="text-[11px] text-white-dark">{k.sub}</div>}
++                            </div>
++                        ))}
++                    </div>
++
++                    <div>
++                        <div className="mb-1 text-sm font-semibold">Bookings per day</div>
++                        <TrendChart trend={data!.trend} from={from} to={to} />
++                    </div>
++
++                    <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
++                        {/* top showrooms */}
++                        <div className="xl:col-span-2">
++                            <div className="mb-2 flex items-center justify-between">
++                                <div className="text-sm font-semibold">Top showrooms</div>
++                                {top.length > 10 && (
++                                    <button type="button" className="text-xs text-primary underline" onClick={() => setShowAll((v) => !v)}>{showAll ? 'Show top 10' : `Show all ${top.length}`}</button>
++                                )}
++                            </div>
++                            <div className="table-responsive">
++                                <table className="table-hover">
++                                    <thead>
++                                        <tr>
++                                            <th className="w-10">#</th>
++                                            <th>Showroom</th>
++                                            <th className="w-[30%]">Bookings</th>
++                                            <th className="text-right">Completed</th>
++                                            <th className="text-right">Cancelled</th>
++                                            <th className="text-right">Via app</th>
++                                            <th>Last</th>
++                                        </tr>
++                                    </thead>
++                                    <tbody>
++                                        {shown.length === 0 ? (
++                                            <tr><td colSpan={7} className="py-6 text-center text-white-dark">No bookings in this period</td></tr>
++                                        ) : shown.map((x, i) => (
++                                            <tr key={x._id} className="cursor-pointer" onClick={() => navigate(`/showroom/showroom-details?${new URLSearchParams({ id: x._id, name: x.name || '', location: x.location || '' }).toString()}`)} title="Open showroom">
++                                                <td className="font-semibold text-white-dark">{i + 1}</td>
++                                                <td>
++                                                    <div className="font-medium">{x.name || 'Deleted showroom'}</div>
++                                                    <div className="text-[11px] text-white-dark">{x.district || x.location || ''}</div>
++                                                </td>
++                                                <td>
++                                                    <div className="flex items-center gap-2">
++                                                        <div className="h-2 flex-1 rounded-full bg-[#eef0f4] dark:bg-[#1b2e4b]">
++                                                            <div className="h-2 rounded-full bg-primary" style={{ width: `${(x.bookings / maxTop) * 100}%` }} />
++                                                        </div>
++                                                        <b className="w-8 text-right">{x.bookings}</b>
++                                                    </div>
++                                                </td>
++                                                <td className="text-right">{x.completed} <span className="text-[11px] text-white-dark">({pct(x.completed, x.bookings)}%)</span></td>
++                                                <td className="text-right">{x.cancelled || '—'}</td>
++                                                <td className="text-right">{x.fromServiceCentre || '—'}</td>
++                                                <td className="whitespace-nowrap text-xs">{fmtDay(x.last)}</td>
++                                            </tr>
++                                        ))}
++                                    </tbody>
++                                </table>
++                            </div>
++                        </div>
++
++                        <div className="space-y-5">
++                            {/* top service centre users */}
++                            <div>
++                                <div className="mb-2 text-sm font-semibold">Top service centre users</div>
++                                {data!.serviceCentreUsers.length === 0 ? (
++                                    <p className="text-xs text-white-dark">No bookings from the RSA Service Centre app in this period.</p>
++                                ) : (
++                                    <ol className="space-y-2">
++                                        {data!.serviceCentreUsers.slice(0, 8).map((u, i) => (
++                                            <li key={u._id} className="flex items-center justify-between gap-2 text-sm">
++                                                <div className="min-w-0">
++                                                    <div className="truncate font-medium">{i + 1}. {u.name}</div>
++                                                    <div className="truncate text-[11px] text-white-dark">{[u.showroom, u.phone].filter(Boolean).join(' · ')}</div>
++                                                </div>
++                                                <div className="text-right">
++                                                    <b>{u.bookings}</b>
++                                                    <div className="text-[11px] text-white-dark">{u.rewardPoints} pts</div>
++                                                </div>
++                                            </li>
++                                        ))}
++                                    </ol>
++                                )}
++                            </div>
++                            {/* service types */}
++                            <div>
++                                <div className="mb-2 text-sm font-semibold">Top service types</div>
++                                <ul className="space-y-1.5">
++                                    {data!.serviceTypes.map((t) => (
++                                        <li key={String(t._id)} className="text-sm">
++                                            <div className="flex justify-between"><span>{t.name}</span><b>{t.bookings}</b></div>
++                                            <div className="h-1.5 rounded-full bg-[#eef0f4] dark:bg-[#1b2e4b]">
++                                                <div className="h-1.5 rounded-full bg-primary" style={{ width: `${pct(t.bookings, s.bookings)}%` }} />
++                                            </div>
++                                        </li>
++                                    ))}
++                                    {data!.serviceTypes.length === 0 && <li className="text-xs text-white-dark">—</li>}
++                                </ul>
++                            </div>
++                        </div>
++                    </div>
++                </>
++            )}
++        </div>
++    );
++}
+diff --git a/RSA Frontend/src/pages/Rewards/PointsActions.tsx b/RSA Frontend/src/pages/Rewards/PointsActions.tsx
+new file mode 100644
+index 0000000..5fc73c9
+--- /dev/null
++++ b/RSA Frontend/src/pages/Rewards/PointsActions.tsx	
+@@ -0,0 +1,218 @@
++// Points history and "Give points" (admin only, needs the admin login password).
++import { useEffect, useState } from 'react';
++import Swal from 'sweetalert2';
++import { axiosInstance, BASE_URL } from '../../config/axiosConfig';
++
++export type PointsUserType = 'Driver' | 'Showroom' | 'ShowroomStaff' | 'Executive';
++export const USER_TYPE_LABEL: Record<PointsUserType, string> = {
++    Driver: 'Driver',
++    Showroom: 'Showroom',
++    ShowroomStaff: 'Service centre',
++    Executive: 'Marketing executive',
++};
++
++const KIND_LABEL: Record<string, string> = {
++    booking: 'Booking verified',
++    visit: 'Showroom visit',
++    feedback: 'Customer feedback',
++    redeem: 'Reward redeemed',
++    refund: 'Redemption returned',
++    admin: 'Given by admin',
++    discount: 'Booking discount',
++};
++
++const fmtDate = (d?: string) =>
++    d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
++
++function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
++    useEffect(() => {
++        const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
++        window.addEventListener('keydown', k);
++        return () => window.removeEventListener('keydown', k);
++    }, [onClose]);
++    return (
++        <div className="fixed inset-0 z-[999] flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-[8vh]" onMouseDown={onClose}>
++            <div
++                role="dialog"
++                aria-modal="true"
++                aria-label={title}
++                className={`panel w-full ${wide ? 'max-w-3xl' : 'max-w-md'} !p-0`}
++                onMouseDown={(e) => e.stopPropagation()}
++            >
++                <div className="flex items-center justify-between border-b border-white-light px-5 py-3 dark:border-[#1b2e4b]">
++                    <h5 className="text-base font-semibold">{title}</h5>
++                    <button type="button" aria-label="Close" className="text-xl leading-none text-white-dark hover:text-danger" onClick={onClose}>×</button>
++                </div>
++                <div className="p-5">{children}</div>
++            </div>
++        </div>
++    );
++}
++
++// ---------------------------------------------------------------------------
++export function PointsHistoryModal({ userType, userId, name, onClose }: { userType: PointsUserType; userId: string; name: string; onClose: () => void }) {
++    const [data, setData] = useState<{ balance: number; earned: number; used: number; data: any[] } | null>(null);
++    const [error, setError] = useState('');
++
++    useEffect(() => {
++        axiosInstance
++            .get(`${BASE_URL}/reward/history`, { params: { userType, userId, limit: 200 } })
++            .then((r) => setData(r.data))
++            .catch((e) => setError(e?.response?.data?.message || 'Could not load the points history.'));
++    }, [userType, userId]);
++
++    return (
++        <Modal title={`Points history — ${name}`} onClose={onClose} wide>
++            {error && <p className="text-danger">{error}</p>}
++            {!data && !error && <p className="text-white-dark">Loading…</p>}
++            {data && (
++                <>
++                    <div className="mb-4 grid grid-cols-3 gap-3 text-center">
++                        <div className="rounded-lg bg-primary-light p-3 dark:bg-primary/15">
++                            <div className="text-xs text-white-dark">Balance now</div>
++                            <div className="text-xl font-bold text-primary">{data.balance.toLocaleString('en-IN')}</div>
++                        </div>
++                        <div className="rounded-lg bg-success-light p-3 dark:bg-success/15">
++                            <div className="text-xs text-white-dark">Earned (recorded)</div>
++                            <div className="text-xl font-bold text-success">+{data.earned.toLocaleString('en-IN')}</div>
++                        </div>
++                        <div className="rounded-lg bg-danger-light p-3 dark:bg-danger/15">
++                            <div className="text-xs text-white-dark">Used (recorded)</div>
++                            <div className="text-xl font-bold text-danger">−{data.used.toLocaleString('en-IN')}</div>
++                        </div>
++                    </div>
++                    <p className="mb-3 text-xs text-white-dark">
++                        History starts from this update. Points earned before it are part of the balance but have no line here.
++                    </p>
++                    <div className="table-responsive max-h-[50vh]">
++                        <table className="table-hover">
++                            <thead>
++                                <tr>
++                                    <th>When</th>
++                                    <th>What</th>
++                                    <th>Details</th>
++                                    <th className="text-right">Points</th>
++                                </tr>
++                            </thead>
++                            <tbody>
++                                {data.data.length === 0 ? (
++                                    <tr><td colSpan={4} className="py-6 text-center text-white-dark">No changes recorded yet</td></tr>
++                                ) : (
++                                    data.data.map((x) => (
++                                        <tr key={x._id}>
++                                            <td className="whitespace-nowrap text-xs">{fmtDate(x.createdAt)}</td>
++                                            <td>{KIND_LABEL[x.kind] || x.kind}</td>
++                                            <td className="text-xs">
++                                                {[x.fileNumber, x.note, x.byName ? `by ${x.byName}` : ''].filter(Boolean).join(' · ')}
++                                            </td>
++                                            <td className={`text-right font-semibold ${x.points > 0 ? 'text-success' : 'text-danger'}`}>
++                                                {x.points > 0 ? '+' : '−'}{Math.abs(x.points).toLocaleString('en-IN')}
++                                            </td>
++                                        </tr>
++                                    ))
++                                )}
++                            </tbody>
++                        </table>
++                    </div>
++                </>
++            )}
++        </Modal>
++    );
++}
++
++// ---------------------------------------------------------------------------
++export function GrantPointsModal({
++    userType,
++    userId,
++    name,
++    currentPoints,
++    onClose,
++    onDone,
++}: {
++    userType: PointsUserType;
++    userId: string;
++    name: string;
++    currentPoints: number;
++    onClose: () => void;
++    onDone: (newBalance: number) => void;
++}) {
++    const [mode, setMode] = useState<'add' | 'remove'>('add');
++    const [points, setPoints] = useState('');
++    const [reason, setReason] = useState('');
++    const [password, setPassword] = useState('');
++    const [saving, setSaving] = useState(false);
++    const [error, setError] = useState('');
++
++    const submit = async (e: React.FormEvent) => {
++        e.preventDefault();
++        const n = Math.trunc(Number(points));
++        if (!points || !Number.isFinite(n) || n <= 0) return setError('Points is not filled.');
++        if (mode === 'remove' && n > currentPoints) return setError(`Cannot take away more than they have (${currentPoints} points).`);
++        if (reason.trim().length < 3) return setError('Reason is not filled.');
++        if (!password) return setError('Password is not filled.');
++        setError('');
++        setSaving(true);
++        try {
++            const r = await axiosInstance.post(`${BASE_URL}/reward/grant`, {
++                userType,
++                userId,
++                points: mode === 'add' ? n : -n,
++                reason: reason.trim(),
++                password,
++            });
++            Swal.fire({ icon: 'success', title: 'Points updated', text: r.data?.message, timer: 2500, showConfirmButton: false });
++            onDone(Number(r.data?.data?.rewardPoints ?? currentPoints));
++        } catch (err: any) {
++            setError(err?.response?.data?.message || 'Points were not changed. Please try again.');
++            setPassword('');
++        } finally {
++            setSaving(false);
++        }
++    };
++
++    return (
++        <Modal title="Give points" onClose={onClose}>
++            <form onSubmit={submit} className="space-y-4" autoComplete="off">
++                <div className="rounded-lg bg-[#f5f6fa] p-3 text-sm dark:bg-[#1b2e4b]">
++                    <div className="font-semibold">{name}</div>
++                    <div className="text-white-dark">
++                        {USER_TYPE_LABEL[userType]} · now <b className="text-primary">{currentPoints.toLocaleString('en-IN')}</b> points
++                    </div>
++                </div>
++                <div className="flex overflow-hidden rounded-full border border-[#e0e6ed] dark:border-[#253b5c]">
++                    {(['add', 'remove'] as const).map((m) => (
++                        <button
++                            key={m}
++                            type="button"
++                            onClick={() => setMode(m)}
++                            className={`flex-1 py-2 text-sm font-semibold ${mode === m ? (m === 'add' ? 'bg-success text-white' : 'bg-danger text-white') : ''}`}
++                        >
++                            {m === 'add' ? 'Add points' : 'Take away points'}
++                        </button>
++                    ))}
++                </div>
++                <label className="block">
++                    <span className="text-sm font-medium">Points</span>
++                    <input type="number" min={1} inputMode="numeric" className="form-input mt-1" value={points} onChange={(e) => setPoints(e.target.value)} autoFocus />
++                </label>
++                <label className="block">
++                    <span className="text-sm font-medium">Reason</span>
++                    <input className="form-input mt-1" placeholder="e.g. Booking taken by phone, file 12345" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} />
++                    <span className="text-[11px] text-white-dark">Shown in their points history.</span>
++                </label>
++                <label className="block">
++                    <span className="text-sm font-medium">Your admin login password</span>
++                    <input type="password" autoComplete="current-password" className="form-input mt-1" value={password} onChange={(e) => setPassword(e.target.value)} />
++                    <span className="text-[11px] text-white-dark">Needed for every direct points change. Only for rare cases, like bookings not made through an app.</span>
++                </label>
++                {error && <p className="text-sm text-danger">{error}</p>}
++                <div className="flex justify-end gap-2">
++                    <button type="button" className="btn btn-outline-dark" onClick={onClose}>Cancel</button>
++                    <button type="submit" className={`btn ${mode === 'add' ? 'btn-success' : 'btn-danger'}`} disabled={saving}>
++                        {saving ? 'Saving…' : mode === 'add' ? 'Add points' : 'Take away points'}
++                    </button>
++                </div>
++            </form>
++        </Modal>
++    );
++}
+diff --git a/RSA Frontend/src/pages/Rewards/Redeems.tsx b/RSA Frontend/src/pages/Rewards/Redeems.tsx
+index 90ebde2..5c85ba0 100644
+--- a/RSA Frontend/src/pages/Rewards/Redeems.tsx	
++++ b/RSA Frontend/src/pages/Rewards/Redeems.tsx	
+@@ -1,499 +1,351 @@
+-import React, { useState, useEffect } from 'react';
+-import { toast, ToastContainer } from 'react-toastify';
+-import 'react-toastify/dist/ReactToastify.css';
+-import { approveRedeem, getAllRedeems, rejectRedeem } from '../../services/rewardService';
+-import { CLOUD_IMAGE } from '../../constants/status';
+-import { IRedemption, IReward } from '../../interface/Rewards';
++// Reward redemptions: approve -> send by courier -> delivered (or reject, points returned).
++import { useCallback, useEffect, useMemo, useState } from 'react';
++import Swal from 'sweetalert2';
++import { axiosInstance, BASE_URL } from '../../config/axiosConfig';
+ import { getImageUrl } from '../../utils/imageUrl';
++import { Pager, useListControls } from '../../components/ui/ListControls';
+ 
+-import { useListControls, ListToolbar, Pager } from '../../components/ui/ListControls';
+-type RedeemStatus = 'pending' | 'approved' | 'rejected';
+-const statusOf = (r: IRedemption): RedeemStatus => (r.rejected ? 'rejected' : r.approval ? 'approved' : 'pending');
+-const STATUS_STYLE: Record<RedeemStatus, string> = {
+-    pending: 'bg-amber-100 text-amber-800',
+-    approved: 'bg-green-100 text-green-800',
+-    rejected: 'bg-gray-200 text-gray-700',
++type Status = 'pending' | 'approved' | 'dispatched' | 'delivered' | 'rejected';
++type Filter = Status | 'all';
++
++const STATUS: Record<Status, { label: string; tone: string; hint: string }> = {
++    pending: { label: 'New request', tone: 'bg-warning/15 text-warning', hint: 'Check and approve' },
++    approved: { label: 'Approved — to send', tone: 'bg-info/15 text-info', hint: 'Pack and courier' },
++    dispatched: { label: 'On the way', tone: 'bg-primary/15 text-primary', hint: 'Sent by courier' },
++    delivered: { label: 'Delivered', tone: 'bg-success/15 text-success', hint: 'Done' },
++    rejected: { label: 'Rejected — points returned', tone: 'bg-[#e5e7eb] text-[#4b5563]', hint: '' },
+ };
+-const STATUS_LABEL: Record<RedeemStatus, string> = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected (points returned)' };
++const ORDER: Status[] = ['pending', 'approved', 'dispatched', 'delivered', 'rejected'];
++const WHO: Record<string, string> = { ShowroomStaff: 'Service centre', Driver: 'Driver', Executive: 'Marketing executive', Showroom: 'Showroom', Staff: 'Staff' };
+ 
+-const Redeems = () => {
+-    const [redemptions, setRedemptions] = useState<IRedemption[]>([]);
+-    const [filterdRedemptions, setFilterdRedemptions] = useState<IRedemption[]>([]);
+-    const lc = useListControls(filterdRedemptions, {
+-        search: (r: any) => [typeof r.user === 'string' ? r.user : r.user?.name, typeof r.reward === 'string' ? r.reward : r.reward?.name, r.redeemByModel],
+-        filters: [{ key: 'who', label: 'Redeemed by', get: (r: any) => r.redeemByModel }],
+-        pageSize: 25,
+-        storageKey: 'redeems',
+-    });
+-    const [selectedRedemption, setSelectedRedemption] = useState<IRedemption | null>(null);
+-    const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+-    const [isApproving, setIsApproving] = useState<boolean>(false);
+-    const [isRejecting, setIsRejecting] = useState<boolean>(false);
++const statusOf = (r: any): Status => r.status || (r.rejected ? 'rejected' : r.approval ? 'approved' : 'pending');
++const fmt = (d?: string) => (d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
++const personName = (r: any) => (typeof r.user === 'object' && r.user ? r.user.name : '') || 'Deleted user';
++const personPhone = (r: any) => (typeof r.user === 'object' && r.user ? String(r.user.phoneNumber || r.user.phone || r.user.mobile || '') : '');
++const personPlace = (r: any) => {
++    const u = typeof r.user === 'object' ? r.user : null;
++    if (!u) return '';
++    if (u.showroomId?.name) return u.showroomId.name;
++    if (u.notListedShowroomName) return `${u.notListedShowroomName} (not in list)`;
++    return '';
++};
++const addressText = (a: any) =>
++    a ? [a.addressLine1, a.addressLine2, a.city, a.state, a.pinCode].filter(Boolean).join(', ') : '';
+ 
+-    const fetchRedemptions = async () => {
+-        const response = await getAllRedeems();
+-        setRedemptions(response || []);
+-        setFilterdRedemptions(response || []);
+-    };
+-    useEffect(() => {
++const errMsg = (e: any, fallback: string) => e?.response?.data?.message || fallback;
+ 
+-        fetchRedemptions();
+-    }, []);
++export default function Redeems() {
++    const [rows, setRows] = useState<any[]>([]);
++    const [loading, setLoading] = useState(true);
++    const [error, setError] = useState('');
++    const [filter, setFilter] = useState<Filter>('pending');
++    const [who, setWho] = useState('');
++    const [open, setOpen] = useState<any | null>(null);
++    const [busy, setBusy] = useState(false);
++    const [courier, setCourier] = useState({ courierName: '', trackingNumber: '' });
+ 
+-    const handleApprove = async (id: string) => {
+-        setIsApproving(true);
++    const load = useCallback(async () => {
++        setLoading(true);
++        setError('');
+         try {
+-            const data = await approveRedeem(id);
+-            if (data) {
+-                toast.success('Redemption approved successfully!', {
+-                    position: "top-right",
+-                    autoClose: 3000,
+-                    hideProgressBar: false,
+-                    closeOnClick: true,
+-                    pauseOnHover: true,
+-                    draggable: true,
+-                    progress: undefined,
+-                    theme: "light",
+-                });
+-                setSelectedRedemption(null);
+-                fetchRedemptions()
+-                // You might want to refresh the redemption list here
+-            }
+-        } catch (error) {
+-            toast.error('Failed to approve redemption. Please try again.', {
+-                position: "top-right",
+-                autoClose: 5000,
+-                hideProgressBar: false,
+-                closeOnClick: true,
+-                pauseOnHover: true,
+-                draggable: true,
+-                progress: undefined,
+-                theme: "light",
+-            });
++            const r = await axiosInstance.get(`${BASE_URL}/reward/redeems`, { timeout: 30000 });
++            const list = Array.isArray(r.data?.data) ? r.data.data : [];
++            setRows(list);
++            setOpen((o: any) => (o ? list.find((x: any) => x._id === o._id) || null : null));
++        } catch (e) {
++            setError(errMsg(e, 'Could not load redemptions.'));
+         } finally {
+-            setIsApproving(false);
++            setLoading(false);
+         }
+-    };
++    }, []);
++    useEffect(() => { load(); }, [load]);
++
++    const counts = useMemo(() => {
++        const c: Record<string, number> = { all: rows.length };
++        ORDER.forEach((s) => (c[s] = 0));
++        rows.forEach((r) => (c[statusOf(r)] += 1));
++        return c;
++    }, [rows]);
+ 
+-    const handleReject = async (id: string) => {
+-        if (!window.confirm('Reject this redemption? The points will be returned to the user and the item goes back to stock.')) return;
+-        setIsRejecting(true);
++    const filtered = useMemo(
++        () => rows.filter((r) => (filter === 'all' || statusOf(r) === filter) && (!who || r.redeemByModel === who)),
++        [rows, filter, who]
++    );
++    const lc = useListControls(filtered, {
++        search: (r: any) => [personName(r), personPhone(r), personPlace(r), r.reward?.name, r.address?.city, r.address?.pinCode, r.trackingNumber],
++        pageSize: 20,
++        storageKey: 'redeems-v2',
++    });
++
++    const act = async (path: string, body: any, okText: string) => {
++        if (!open) return;
++        setBusy(true);
+         try {
+-            const data = await rejectRedeem(id);
+-            if (data) {
+-                toast.success('Redemption rejected successfully!', {
+-                    position: "top-right",
+-                    autoClose: 3000,
+-                    hideProgressBar: false,
+-                    closeOnClick: true,
+-                    pauseOnHover: true,
+-                    draggable: true,
+-                    progress: undefined,
+-                    theme: "light",
+-                });
+-                setSelectedRedemption(null);
+-                fetchRedemptions()
+-            }
+-        } catch (error) {
+-            toast.error('Failed to reject redemption. Please try again.', {
+-                position: "top-right",
+-                autoClose: 5000,
+-                hideProgressBar: false,
+-                closeOnClick: true,
+-                pauseOnHover: true,
+-                draggable: true,
+-                progress: undefined,
+-                theme: "light",
+-            });
++            await axiosInstance.patch(`${BASE_URL}/reward/${path}/${open._id}`, body);
++            Swal.fire({ icon: 'success', title: okText, timer: 1600, showConfirmButton: false });
++            await load();
++        } catch (e) {
++            Swal.fire({ icon: 'error', title: 'Not saved', text: errMsg(e, 'Please try again.') });
+         } finally {
+-            setIsRejecting(false);
++            setBusy(false);
+         }
+     };
+ 
+-    useEffect(() => {
+-        setFilterdRedemptions((redemptions || []).filter((item) => filter === 'all' || statusOf(item) === filter));
+-    }, [filter, redemptions])
++    const reject = async () => {
++        const res = await Swal.fire({
++            title: 'Reject this redemption?',
++            text: `${open?.pointsUsed || open?.reward?.pointsRequired || 0} points go back to ${personName(open)} and the item goes back to stock.`,
++            input: 'text',
++            inputPlaceholder: 'Reason (shown in their points history)',
++            showCancelButton: true,
++            confirmButtonText: 'Reject',
++            confirmButtonColor: '#e7515a',
++        });
++        if (res.isConfirmed) await act('reject-redeem', { adminNote: res.value || '' }, 'Rejected — points returned');
++    };
+ 
+-    return (
+-        <div className="min-h-screen bg-gray-50">
+-            <ToastContainer position="top-right" autoClose={3000} />
++    const dispatch = async () => {
++        if (!courier.courierName.trim()) {
++            Swal.fire({ icon: 'warning', title: 'Courier name is not filled' });
++            return;
++        }
++        await act('dispatch-redeem', courier, 'Marked as sent');
++        setCourier({ courierName: '', trackingNumber: '' });
++    };
+ 
+-            {/* Header */}
+-            <header className="bg-white shadow">
+-                <div className="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
+-                    <h1 className="text-3xl font-bold text-gray-900">Redemptions</h1>
++    const printLabel = (r: any) => {
++        const a = r.address;
++        if (!a) return;
++        const w = window.open('', '', 'width=480,height=640');
++        if (!w) return;
++        const e = (v: any) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
++        w.document.write(`<!doctype html><html><head><title>Courier label</title><style>
++            body{font-family:Arial,sans-serif;margin:24px}.box{border:2px solid #111;border-radius:8px;padding:18px;max-width:380px}
++            h2{margin:0 0 6px;font-size:13px;letter-spacing:.08em;color:#666}.to{font-size:20px;font-weight:bold;margin:4px 0}
++            p{margin:2px 0;font-size:15px}.from{margin-top:18px;border-top:1px dashed #999;padding-top:10px;font-size:12px;color:#444}
++        </style></head><body><div class="box">
++            <h2>DELIVER TO</h2><div class="to">${e(a.fullName)}</div>
++            <p>${e(a.addressLine1)}</p>${a.addressLine2 ? `<p>${e(a.addressLine2)}</p>` : ''}
++            <p>${e(a.city)}, ${e(a.state)} — <b>${e(a.pinCode)}</b></p>
++            <p>Phone: <b>${e(a.phone)}</b>${a.whatsappNumber && a.whatsappNumber !== a.phone ? ` · WhatsApp ${e(a.whatsappNumber)}` : ''}</p>
++            <p style="margin-top:8px">Item: ${e(r.reward?.name)}</p>
++            <div class="from">FROM: RSA Kerala (PMNA Cranes), Perinthalmanna</div>
++        </div></body></html>`);
++        w.document.close();
++        w.focus();
++        setTimeout(() => w.print(), 250);
++    };
++
++    const tabs: Filter[] = ['pending', 'approved', 'dispatched', 'delivered', 'rejected', 'all'];
++
++    return (
++        <div className="space-y-5">
++            <div className="flex flex-wrap items-center justify-between gap-3">
++                <div>
++                    <h2 className="text-xl font-semibold dark:text-white-light">Reward redemptions</h2>
++                    <p className="text-sm text-white-dark">Approve requests, courier the item to the address given, then mark it delivered.</p>
+                 </div>
+-            </header>
++                <button type="button" className="btn btn-outline-primary btn-sm" onClick={load} disabled={loading}>
++                    {loading ? 'Loading…' : 'Refresh'}
++                </button>
++            </div>
+ 
+-            {/* Main Content */}
+-            <main className="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
+-                {/* Filters and Search */}
+-                <div className="px-4 py-4 bg-white shadow rounded-lg mb-6">
+-                    <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+-                        <div className="flex space-x-2">
+-                            <button
+-                                onClick={() => setFilter('all')}
+-                                className={`px-4 py-2 rounded-md ${filter === 'all' ? 'bg-red-600 text-white' : 'bg-white text-gray-700 border'}`}
+-                            >
+-                                All
+-                            </button>
+-                            <button
+-                                onClick={() => setFilter('pending')}
+-                                className={`px-4 py-2 rounded-md ${filter === 'pending' ? 'bg-red-600 text-white' : 'bg-white text-gray-700 border'}`}
+-                            >
+-                                Pending
+-                            </button>
+-                            <button
+-                                onClick={() => setFilter('approved')}
+-                                className={`px-4 py-2 rounded-md ${filter === 'approved' ? 'bg-red-600 text-white' : 'bg-white text-gray-700 border'}`}
+-                            >
+-                                Approved
+-                            </button>
+-                            <button
+-                                onClick={() => setFilter('rejected')}
+-                                className={`px-4 py-2 rounded-md ${filter === 'rejected' ? 'bg-red-600 text-white' : 'bg-white text-gray-700 border'}`}
+-                            >
+-                                Rejected
+-                            </button>
+-                        </div>
+-                        <p className="text-sm text-gray-500">
+-                            {redemptions.filter((r) => statusOf(r) === 'pending').length} waiting for approval
+-                        </p>
+-                    </div>
++            {/* status cards double as filters */}
++            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
++                {tabs.map((t) => (
++                    <button
++                        key={t}
++                        type="button"
++                        onClick={() => setFilter(t)}
++                        aria-pressed={filter === t}
++                        className={`panel !p-3 text-left transition ${filter === t ? 'ring-2 ring-primary' : 'hover:ring-1 hover:ring-primary/40'}`}
++                    >
++                        <div className="text-xs text-white-dark">{t === 'all' ? 'All' : STATUS[t].label}</div>
++                        <div className={`text-2xl font-bold ${t === 'pending' && counts.pending ? 'text-warning' : ''}`}>{counts[t] ?? 0}</div>
++                        {t !== 'all' && STATUS[t].hint && <div className="text-[11px] text-white-dark">{STATUS[t].hint}</div>}
++                    </button>
++                ))}
++            </div>
++
++            <div className="panel">
++                <div className="mb-4 flex flex-wrap items-center gap-2">
++                    <input
++                        className="form-input w-full sm:w-72"
++                        placeholder="Search name, phone, reward, city, PIN, tracking…"
++                        value={lc.query}
++                        onChange={(e) => lc.setQuery(e.target.value)}
++                    />
++                    <select className="form-select w-auto" value={who} onChange={(e) => setWho(e.target.value)}>
++                        <option value="">Everyone</option>
++                        {Object.entries(WHO).map(([k, v]) => (
++                            <option key={k} value={k}>{v}</option>
++                        ))}
++                    </select>
+                 </div>
+ 
+-                {/* Redemptions List */}
+-                <ListToolbar lc={lc} placeholder="Search name or reward…" />
+-                <div className="bg-white shadow overflow-hidden sm:rounded-lg">
+-                    <ul className="divide-y divide-gray-200">
+-                        {lc.pageRows.length > 0 ? (
+-                            lc.pageRows.map((redemption) => {
+-                                const reward: IReward = typeof redemption.reward === 'string'
+-                                    ? JSON.parse(redemption.reward) as IReward
+-                                    : redemption.reward as IReward;
+-                                return (
+-                                    <li key={redemption._id} className="hover:bg-gray-50">
+-                                        <div
+-                                            className="px-4 py-4 sm:px-6 cursor-pointer"
+-                                            onClick={() => setSelectedRedemption(redemption)}
+-                                        >
+-                                            <div className="flex items-center justify-between">
+-                                                <div className="flex items-center">
+-                                                    {reward.image && (
+-                                                        <img
+-                                                            className="h-16 w-16 rounded-md object-cover mr-4"
+-                                                            src={getImageUrl(reward.image)}
+-                                                            alt={reward.name}
+-                                                        />
++                {error && <p className="mb-3 text-danger">{error} <button type="button" className="underline" onClick={load}>Try again</button></p>}
++
++                <div className="table-responsive">
++                    <table className="table-hover">
++                        <thead>
++                            <tr>
++                                <th>Reward</th>
++                                <th>Redeemed by</th>
++                                <th>Courier address</th>
++                                <th>Requested</th>
++                                <th>Status</th>
++                                <th />
++                            </tr>
++                        </thead>
++                        <tbody>
++                            {loading && rows.length === 0 ? (
++                                <tr><td colSpan={6} className="py-8 text-center text-white-dark">Loading…</td></tr>
++                            ) : lc.pageRows.length === 0 ? (
++                                <tr><td colSpan={6} className="py-8 text-center text-white-dark">Nothing here</td></tr>
++                            ) : (
++                                lc.pageRows.map((r: any) => {
++                                    const st = statusOf(r);
++                                    return (
++                                        <tr key={r._id} className="cursor-pointer" onClick={() => setOpen(r)}>
++                                            <td>
++                                                <div className="flex items-center gap-3">
++                                                    {r.reward?.image ? (
++                                                        <img src={getImageUrl(r.reward.image)} alt="" className="h-11 w-11 rounded-md object-cover" />
++                                                    ) : (
++                                                        <div className="h-11 w-11 rounded-md bg-[#f1f2f6] dark:bg-[#1b2e4b]" />
+                                                     )}
+                                                     <div>
+-                                                        <h3 className="text-lg font-medium text-gray-900">
+-                                                            {reward?.name || 'Unknown Reward'}
+-                                                        </h3>
+-                                                        <p className="text-sm text-gray-500">
+-                                                            Redeemed by: {typeof redemption.user === 'string' ? redemption.user : redemption.user?.name || 'Deleted user'} ({redemption?.redeemByModel === 'Executive' ? 'Marketing Executive' : redemption?.redeemByModel})
+-                                                        </p>
+-                                                        <p className="text-sm text-gray-500">
+-                                                            {redemption?.address
+-                                                                ? `${redemption.address.fullName || ''} - ${redemption.address.city || ''}, ${redemption.address.state || ''}`
+-                                                                : 'No delivery address — call to arrange'}
+-                                                        </p>
++                                                        <div className="font-semibold">{r.reward?.name || 'Deleted reward'}</div>
++                                                        <div className="text-xs text-white-dark">{(r.pointsUsed || r.reward?.pointsRequired || 0).toLocaleString('en-IN')} points</div>
+                                                     </div>
+                                                 </div>
+-                                                <div className="flex items-center">
+-                                                    <span className={`px-2 py-1 text-xs font-semibold rounded-full ${STATUS_STYLE[statusOf(redemption)]}`}>
+-                                                        {STATUS_LABEL[statusOf(redemption)]}
+-                                                    </span>
+-                                                    <span className="ml-4 text-sm text-gray-500">
+-                                                        {new Date(redemption.createdAt || '').toLocaleDateString()}
+-                                                    </span>
+-                                                </div>
+-                                            </div>
+-                                        </div>
+-                                    </li>
+-                                );
+-                            })
+-                        ) : (
+-                            <li className="px-4 py-6 text-center text-gray-500">
+-                                No redemptions found matching your criteria.
+-                            </li>
+-                        )}
+-                    </ul>
++                                            </td>
++                                            <td>
++                                                <div className="font-medium">{personName(r)}</div>
++                                                <div className="text-xs text-white-dark">{[WHO[r.redeemByModel] || r.redeemByModel, personPlace(r), personPhone(r)].filter(Boolean).join(' · ')}</div>
++                                            </td>
++                                            <td className="max-w-[260px]">
++                                                {r.address ? (
++                                                    <span className="text-xs">{r.address.fullName} — {r.address.city}, {r.address.pinCode}</span>
++                                                ) : (
++                                                    <span className="rounded bg-danger/10 px-2 py-0.5 text-xs font-semibold text-danger">Address missing — call them</span>
++                                                )}
++                                            </td>
++                                            <td className="whitespace-nowrap text-xs">{fmt(r.createdAt)}</td>
++                                            <td>
++                                                <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS[st].tone}`}>{STATUS[st].label}</span>
++                                                {st === 'dispatched' && r.trackingNumber && <div className="mt-1 text-[11px] text-white-dark">{r.courierName} · {r.trackingNumber}</div>}
++                                            </td>
++                                            <td className="text-right">
++                                                <button type="button" className="btn btn-sm btn-outline-primary" onClick={(e) => { e.stopPropagation(); setOpen(r); }}>Open</button>
++                                            </td>
++                                        </tr>
++                                    );
++                                })
++                            )}
++                        </tbody>
++                    </table>
+                 </div>
+                 <Pager {...lc.pager} />
+-            </main>
++            </div>
+ 
+-            {selectedRedemption && (
+-                <div className="fixed inset-0 bg-black/30 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn">
+-                    <div className="bg-white rounded-xl shadow-2xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col">
+-                        {/* Modal Header */}
+-                        <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center bg-gradient-to-r from-red-50 to-white">
+-                            <div>
+-                                <h3 className="text-2xl font-bold text-gray-900">Redemption Details</h3>
+-                                <div className="flex items-center mt-1">
+-                                    {/* <span className={`px-2.5 py-1 text-xs font-medium rounded-full ${selectedRedemption.approval === 'approved' ? 'bg-green-100 text-green-800' : selectedRedemption.approval === 'rejected' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'}`}>
+-                                        {selectedRedemption.approval}
+-                                    </span> */}
+-                                    <span className="ml-3 text-sm text-gray-500">
+-                                        {new Date(selectedRedemption.createdAt || '').toLocaleDateString('en-US', {
+-                                            year: 'numeric',
+-                                            month: 'short',
+-                                            day: 'numeric',
+-                                            hour: '2-digit',
+-                                            minute: '2-digit'
+-                                        })}
+-                                    </span>
++            {open && (() => {
++                const st = statusOf(open);
++                const a = open.address;
++                const steps: { label: string; at?: string; done: boolean; extra?: string }[] = [
++                    { label: 'Requested', at: open.createdAt, done: true },
++                    { label: 'Approved', at: open.approvedAt, done: ['approved', 'dispatched', 'delivered'].includes(st) },
++                    { label: 'Sent by courier', at: open.dispatchedAt, done: ['dispatched', 'delivered'].includes(st), extra: open.courierName ? `${open.courierName}${open.trackingNumber ? ` · ${open.trackingNumber}` : ''}` : '' },
++                    { label: 'Delivered', at: open.deliveredAt, done: st === 'delivered' },
++                ];
++                return (
++                    <div className="fixed inset-0 z-[999] flex justify-end bg-black/40" onMouseDown={() => setOpen(null)}>
++                        <aside className="h-full w-full max-w-xl overflow-y-auto bg-white p-6 shadow-2xl dark:bg-[#0e1726]" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Redemption">
++                            <div className="mb-4 flex items-start justify-between gap-3">
++                                <div>
++                                    <h3 className="text-lg font-semibold">{open.reward?.name || 'Deleted reward'}</h3>
++                                    <span className={`mt-1 inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS[st].tone}`}>{STATUS[st].label}</span>
+                                 </div>
++                                <button type="button" aria-label="Close" className="text-2xl leading-none text-white-dark hover:text-danger" onClick={() => setOpen(null)}>×</button>
+                             </div>
+-                            <button
+-                                onClick={() => setSelectedRedemption(null)}
+-                                className="p-2 rounded-full hover:bg-gray-100 transition-colors"
+-                            >
+-                                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+-                                </svg>
+-                            </button>
+-                        </div>
+-
+-                        {/* Modal Content */}
+-                        <div className="flex-1 overflow-y-auto p-6">
+-                            {/* Reward Section */}
+-                            <div className="bg-gray-50 rounded-lg p-5 mb-6">
+-                                <div className="flex flex-col md:flex-row gap-6">
+-                                    {typeof selectedRedemption.reward !== 'string' && selectedRedemption.reward.image && (
+-                                        <div className="relative h-40 w-40 flex-shrink-0">
+-                                            <img
+-                                                className="h-full w-full rounded-lg object-cover border border-gray-200"
+-                                                src={getImageUrl(selectedRedemption.reward.image)}
+-                                                alt={selectedRedemption.reward.name}
+-                                            />
+-                                            <div className="absolute -top-2 -right-2 bg-red-600 text-white text-xs font-bold px-2 py-1 rounded-full">
+-                                                {typeof selectedRedemption.reward !== 'string' ? selectedRedemption.reward.pointsRequired : 'N/A'} pts
+-                                            </div>
+-                                        </div>
+-                                    )}
+-                                    <div className="flex-1">
+-                                        <div className="flex justify-between items-start">
+-                                            <h4 className="text-xl font-bold text-gray-900 mb-2">
+-                                                {typeof selectedRedemption.reward !== 'string' ? selectedRedemption.reward.name : 'Unknown Reward'}
+-                                            </h4>
+-                                            <span className="bg-red-100 text-red-800 text-xs font-medium px-2.5 py-0.5 rounded">
+-                                                {selectedRedemption.redeemByModel}
+-                                            </span>
+-                                        </div>
+-                                        <p className="text-gray-600 mb-4">
+-                                            {typeof selectedRedemption.reward !== 'string' ? selectedRedemption.reward.description : 'No description available'}
+-                                        </p>
+ 
+-                                        <div className="grid grid-cols-2 gap-4">
+-                                            <div>
+-                                                <p className="text-sm font-medium text-gray-500">Price Value</p>
+-                                                <p className="font-semibold">
+-                                                    ${typeof selectedRedemption.reward !== 'string' ? selectedRedemption.reward.price.toFixed(2) : 'N/A'}
+-                                                </p>
+-                                            </div>
+-                                            <div>
+-                                                <p className="text-sm font-medium text-gray-500">Stock Available</p>
+-                                                <p className="font-semibold">
+-                                                    {typeof selectedRedemption.reward !== 'string' ? selectedRedemption.reward.stock : 'N/A'}
+-                                                </p>
+-                                            </div>
+-                                        </div>
+-                                    </div>
++                            <div className="mb-5 flex gap-4 rounded-lg bg-[#f5f6fa] p-4 dark:bg-[#1b2e4b]">
++                                {open.reward?.image && <img src={getImageUrl(open.reward.image)} alt="" className="h-20 w-20 rounded-lg object-cover" />}
++                                <div className="text-sm">
++                                    <div><b>{(open.pointsUsed || open.reward?.pointsRequired || 0).toLocaleString('en-IN')}</b> points used</div>
++                                    {open.reward?.price ? <div className="text-white-dark">Value ₹{Number(open.reward.price).toLocaleString('en-IN')}</div> : null}
++                                    {typeof open.reward?.stock === 'number' && <div className="text-white-dark">{open.reward.stock} left in stock</div>}
+                                 </div>
+                             </div>
+ 
+-                            {/* User & Shipping Info - Two Column Layout */}
+-                            <div className="grid grid-cols-1 lg:grid-cols-1 gap-6">
+-                                {/* User Information Card */}
+-                                <div className="border border-gray-200 rounded-lg p-5">
+-                                    <div className="flex items-center justify-between mb-4">
+-                                        <h5 className="text-lg font-semibold text-gray-900">Address</h5>
+-                                        <span className={`px-2.5 py-0.5 text-xs font-medium rounded-full ${selectedRedemption.address.addressType === 'Home' ? 'bg-blue-100 text-blue-800' :
+-                                                selectedRedemption.address.addressType === 'Work' ? 'bg-purple-100 text-purple-800' :
+-                                                    'bg-gray-100 text-gray-800'
+-                                                }`}>
+-                                                {selectedRedemption.address.addressType}
+-                                            </span>
+-                                    </div>
+-                                    {/* Shipping Address Card */}
+-                                    <div className="border-gray-200 rounded-lg p-5 bg-white shadow-sm">
+-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+-                                            {/* Contact Information */}
+-                                            <div className="space-y-3">
+-                                                <h6 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Contact</h6>
+-                                                <div className="space-y-2">
+-                                                    <div>
+-                                                        <p className="text-xs font-medium text-gray-500">Full Name</p>
+-                                                        <p className="font-medium text-gray-900 truncate" title={selectedRedemption.address.fullName}>
+-                                                            {selectedRedemption.address.fullName}
+-                                                        </p>
+-                                                    </div>
+-                                                    <div>
+-                                                        <p className="text-xs font-medium text-gray-500">Phone</p>
+-                                                        <p className="font-medium text-gray-900">{selectedRedemption.address.phone}</p>
+-                                                    </div>
+-                                                    <div>
+-                                                        <p className="text-xs font-medium text-gray-500">WhatsApp</p>
+-                                                        <p className="font-medium text-gray-900">{selectedRedemption.address.whatsappNumber}</p>
+-                                                    </div>
+-                                                    <div>
+-                                                        <p className="text-xs font-medium text-gray-500">Email</p>
+-                                                        <a
+-                                                            href={`mailto:${selectedRedemption.address.email}`}
+-                                                            className="font-medium text-red-600 hover:underline truncate block"
+-                                                            title={selectedRedemption.address.email}
+-                                                        >
+-                                                            {selectedRedemption.address.email}
+-                                                        </a>
+-                                                    </div>
+-                                                </div>
+-                                            </div>
++                            <h4 className="mb-2 text-sm font-semibold uppercase tracking-wide text-white-dark">Redeemed by</h4>
++                            <div className="mb-5 text-sm">
++                                <div className="font-semibold">{personName(open)}</div>
++                                <div className="text-white-dark">{[WHO[open.redeemByModel] || open.redeemByModel, personPlace(open)].filter(Boolean).join(' · ')}</div>
++                                {personPhone(open) && <a className="text-primary" href={`tel:${personPhone(open)}`}>{personPhone(open)}</a>}
++                            </div>
+ 
+-                                            {/* Address Information */}
+-                                            <div className="space-y-3">
+-                                                <h6 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Location</h6>
+-                                                <div className="space-y-2">
+-                                                    <div>
+-                                                        <p className="text-xs font-medium text-gray-500">Address Line 1</p>
+-                                                        <p
+-                                                            className="font-medium text-gray-900 break-words truncate-multiline"
+-                                                            title={selectedRedemption.address.addressLine1}
+-                                                            style={{
+-                                                                display: '-webkit-box',
+-                                                                WebkitLineClamp: 2,
+-                                                                WebkitBoxOrient: 'vertical',
+-                                                                overflow: 'hidden',
+-                                                                maxWidth: '100%'
+-                                                            }}
+-                                                        >
+-                                                            {selectedRedemption.address.addressLine1}
+-                                                        </p>
+-                                                    </div>
+-                                                    {selectedRedemption.address.addressLine2 && (
+-                                                        <div>
+-                                                            <p className="text-xs font-medium text-gray-500">Address Line 2</p>
+-                                                            <p
+-                                                                className="font-medium text-gray-900 break-words truncate-multiline"
+-                                                                title={selectedRedemption.address.addressLine2}
+-                                                                style={{
+-                                                                    display: '-webkit-box',
+-                                                                    WebkitLineClamp: 2,
+-                                                                    WebkitBoxOrient: 'vertical',
+-                                                                    overflow: 'hidden',
+-                                                                    maxWidth: '100%'
+-                                                                }}
+-                                                            >
+-                                                                {selectedRedemption.address.addressLine2}
+-                                                            </p>
+-                                                        </div>
+-                                                    )}
+-                                                    <div className="grid grid-cols-2 gap-2">
+-                                                        <div>
+-                                                            <p className="text-xs font-medium text-gray-500">City</p>
+-                                                            <p className="font-medium text-gray-900 truncate" title={selectedRedemption.address.city}>
+-                                                                {selectedRedemption.address.city}
+-                                                            </p>
+-                                                        </div>
+-                                                        <div>
+-                                                            <p className="text-xs font-medium text-gray-500">State</p>
+-                                                            <p className="font-medium text-gray-900 truncate" title={selectedRedemption.address.state}>
+-                                                                {selectedRedemption.address.state}
+-                                                            </p>
+-                                                        </div>
+-                                                        <div>
+-                                                            <p className="text-xs font-medium text-gray-500">Pin Code</p>
+-                                                            <p className="font-medium text-gray-900">{selectedRedemption.address.pinCode}</p>
+-                                                        </div>
+-                                                        <div>
+-                                                            <p className="text-xs font-medium text-gray-500">Country</p>
+-                                                            <p className="font-medium text-gray-900 truncate" title={selectedRedemption.address.country}>
+-                                                                {selectedRedemption.address.country}
+-                                                            </p>
+-                                                        </div>
+-                                                    </div>
+-                                                </div>
+-                                            </div>
+-                                        </div>
++                            <h4 className="mb-2 text-sm font-semibold uppercase tracking-wide text-white-dark">Courier address</h4>
++                            {a ? (
++                                <div className="mb-5 rounded-lg border border-[#e0e6ed] p-4 text-sm dark:border-[#1b2e4b]">
++                                    <div className="font-semibold">{a.fullName}</div>
++                                    <div>{addressText(a)}</div>
++                                    <div className="mt-1">Phone <a className="text-primary" href={`tel:${a.phone}`}>{a.phone}</a>{a.whatsappNumber && a.whatsappNumber !== a.phone ? <> · WhatsApp {a.whatsappNumber}</> : null}</div>
++                                    <div className="mt-3 flex gap-2">
++                                        <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => { navigator.clipboard?.writeText(`${a.fullName}\n${addressText(a)}\nPhone: ${a.phone}`); Swal.fire({ icon: 'success', title: 'Address copied', timer: 1000, showConfirmButton: false }); }}>Copy address</button>
++                                        <button type="button" className="btn btn-sm btn-outline-dark" onClick={() => printLabel(open)}>Print courier label</button>
+                                     </div>
+                                 </div>
+-                            </div>
+-                        </div>
++                            ) : (
++                                <div className="mb-5 rounded-lg bg-danger/10 p-4 text-sm text-danger">
++                                    No address was given (older app). Call {personName(open)}{personPhone(open) ? ` on ${personPhone(open)}` : ''} to get the courier address.
++                                </div>
++                            )}
+ 
+-                        {/* Modal Footer */}
+-                        <div className="px-6 py-4 border-t border-gray-100 bg-gray-50 flex justify-between items-center">
+-                            <div className="text-sm text-gray-500">
+-                                Last updated: {new Date(selectedRedemption.updatedAt || selectedRedemption.createdAt || '').toLocaleString()}
+-                            </div>
+-                            <div className="flex space-x-3">
+-                                <ToastContainer />
+-                                {/* Modal content... */}
+-                                {statusOf(selectedRedemption) === 'pending' && (
++                            <h4 className="mb-2 text-sm font-semibold uppercase tracking-wide text-white-dark">Progress</h4>
++                            {st === 'rejected' ? (
++                                <div className="mb-5 text-sm">Rejected {fmt(open.rejectedAt)}{open.adminNote ? ` — ${open.adminNote}` : ''}. Points were returned.</div>
++                            ) : (
++                                <ol className="mb-5 space-y-3">
++                                    {steps.map((s) => (
++                                        <li key={s.label} className="flex items-start gap-3">
++                                            <span className={`mt-0.5 flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${s.done ? 'bg-success text-white' : 'border border-[#cfd4de] text-transparent'}`}>✓</span>
++                                            <div className="text-sm">
++                                                <div className={s.done ? 'font-semibold' : 'text-white-dark'}>{s.label}</div>
++                                                {(s.at || s.extra) && <div className="text-xs text-white-dark">{[fmt(s.at), s.extra].filter(Boolean).join(' · ')}</div>}
++                                            </div>
++                                        </li>
++                                    ))}
++                                </ol>
++                            )}
+ 
+-                                    <button
+-                                        onClick={() => handleApprove(selectedRedemption._id)}
+-                                        disabled={isApproving}
+-                                        className={`px-5 py-2.5 bg-red-600 text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition-colors flex items-center ${isApproving ? 'opacity-70 cursor-not-allowed' : 'hover:bg-red-700'
+-                                            }`}
+-                                    >
+-                                        {isApproving ? (
+-                                            <>
+-                                                <svg className="animate-spin -ml-1 mr-2 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+-                                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+-                                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+-                                                </svg>
+-                                                Approving...
+-                                            </>
+-                                        ) : (
+-                                            <>
+-                                                <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+-                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+-                                                </svg>
+-                                                Approve
+-                                            </>
+-                                        )}
+-                                    </button>
+-                                )}
+-                                {statusOf(selectedRedemption) !== 'rejected' && (
+-                                    <div className="flex space-x-3">
+-                                        <button
+-                                            onClick={() => handleReject(selectedRedemption._id)}
+-                                            disabled={isRejecting}
+-                                            className={`px-5 py-2.5 border border-red-600 text-red-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition-colors flex items-center ${isRejecting ? 'opacity-70 cursor-not-allowed' : 'hover:bg-red-50'
+-                                                }`}
+-                                        >
+-                                            {isRejecting ? (
+-                                                <>
+-                                                    <svg className="animate-spin -ml-1 mr-2 h-5 w-5 text-red-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+-                                                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+-                                                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+-                                                    </svg>
+-                                                    Processing...
+-                                                </>
+-                                            ) : (
+-                                                <>
+-                                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+-                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+-                                                    </svg>
+-                                                    {selectedRedemption.approval ? 'Cancel & return points' : 'Reject'}
+-                                                </>
+-                                            )}
+-                                        </button>
++                            {/* actions for the current step */}
++                            {st === 'pending' && (
++                                <div className="flex flex-wrap gap-2">
++                                    <button type="button" className="btn btn-success" disabled={busy} onClick={() => act('approve-redeem', {}, 'Approved')}>Approve</button>
++                                    <button type="button" className="btn btn-outline-danger" disabled={busy} onClick={reject}>Reject & return points</button>
++                                </div>
++                            )}
++                            {(st === 'approved' || st === 'pending') && (
++                                <div className="mt-4 rounded-lg border border-[#e0e6ed] p-4 dark:border-[#1b2e4b]">
++                                    <div className="mb-2 text-sm font-semibold">Send by courier</div>
++                                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
++                                        <input className="form-input" placeholder="Courier name (e.g. DTDC)" value={courier.courierName} onChange={(e) => setCourier((c) => ({ ...c, courierName: e.target.value }))} />
++                                        <input className="form-input" placeholder="Tracking number" value={courier.trackingNumber} onChange={(e) => setCourier((c) => ({ ...c, trackingNumber: e.target.value }))} />
+                                     </div>
+-                                )}
+-                                <button
+-                                    onClick={() => setSelectedRedemption(null)}
+-                                    className="px-5 py-2.5 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2 transition-colors"
+-                                >
+-                                    Close
+-                                </button>
+-                            </div>
+-                        </div>
++                                    <div className="mt-2 flex flex-wrap gap-2">
++                                        <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={dispatch}>Mark as sent</button>
++                                        {st === 'approved' && <button type="button" className="btn btn-outline-danger btn-sm" disabled={busy} onClick={reject}>Reject & return points</button>}
++                                    </div>
++                                </div>
++                            )}
++                            {(st === 'dispatched' || st === 'approved') && (
++                                <button type="button" className="btn btn-success mt-4" disabled={busy} onClick={() => act('deliver-redeem', {}, 'Marked as delivered')}>Mark as delivered</button>
++                            )}
++                        </aside>
+                     </div>
+-                </div>
+-            )}
++                );
++            })()}
+         </div>
+     );
+-};
+-
+-export default Redeems;
+\ No newline at end of file
++}
+diff --git a/RSA Frontend/src/pages/Rewards/Rewards.tsx b/RSA Frontend/src/pages/Rewards/Rewards.tsx
+index 23ec034..3006571 100644
+--- a/RSA Frontend/src/pages/Rewards/Rewards.tsx	
++++ b/RSA Frontend/src/pages/Rewards/Rewards.tsx	
+@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
+ import Swal from 'sweetalert2';
+ import { axiosInstance, BASE_URL } from '../../config/axiosConfig';
+ import IconEye from '../../components/Icon/IconEye';
++import { GrantPointsModal, PointsHistoryModal } from './PointsActions';
++import { ROLES } from '../../constants/roles';
+ 
+ import { useListControls, Pager } from '../../components/ui/ListControls';
+ // Kept for other files that import it
+@@ -15,7 +17,7 @@ export interface Staff {
+ }
+ 
+ type Tab = 'Driver' | 'Showroom' | 'ShowroomStaff' | 'Executive';
+-const TAB_LABEL: Record<Tab, string> = { Driver: 'Drivers', Showroom: 'Showrooms', ShowroomStaff: 'Showroom staff', Executive: 'Marketing executives' };
++const TAB_LABEL: Record<Tab, string> = { Driver: 'Drivers', Showroom: 'Showrooms', ShowroomStaff: 'Service centres', Executive: 'Marketing executives' };
+ const TABS = Object.keys(TAB_LABEL) as Tab[];
+ 
+ type Row = { _id: string; name: string; rewardPoints: number; extra?: string; count?: number };
+@@ -23,8 +25,8 @@ type ListState = { rows: Row[]; loading: boolean; error: string };
+ 
+ type Settings = { showroom: string; showroomStaff: string; driver: string; executiveBooking: string; executiveVisit: string };
+ const SETTING_FIELDS: { key: keyof Settings; api: string; label: string; hint: string; group: string }[] = [
+-    { key: 'showroom', api: 'showroomBookingPoints', label: 'Showroom gets', hint: 'per booking made by the showroom or its staff', group: 'Showrooms' },
+-    { key: 'showroomStaff', api: 'showroomStaffBookingPoints', label: 'Showroom staff who booked gets', hint: 'per booking they made', group: 'Showrooms' },
++    { key: 'showroom', api: 'showroomBookingPoints', label: 'Showroom gets', hint: 'per booking made by the showroom or its service centre users', group: 'Showrooms' },
++    { key: 'showroomStaff', api: 'showroomStaffBookingPoints', label: 'Service centre user who booked gets', hint: 'per booking they made in the RSA Service Centre app', group: 'Showrooms' },
+     { key: 'driver', api: 'driverBookingPoint', label: 'Driver gets', hint: 'per case they completed (plus customer-feedback points)', group: 'Drivers' },
+     { key: 'executiveBooking', api: 'executiveBookingPoint', label: 'Executive gets', hint: 'per booking from a showroom they added', group: 'Marketing executives' },
+     { key: 'executiveVisit', api: 'executiveVisitPoint', label: 'Executive gets', hint: 'per monthly showroom visit verified', group: 'Marketing executives' },
+@@ -44,6 +46,9 @@ function Rewards() {
+     const [settingsError, setSettingsError] = useState('');
+     const [saving, setSaving] = useState(false);
+     const [pendingRedeems, setPendingRedeems] = useState<number | null>(null);
++    const isAdmin = (localStorage.getItem('role') || '').toLowerCase() === ROLES.ADMIN;
++    const [historyFor, setHistoryFor] = useState<Row | null>(null);
++    const [grantFor, setGrantFor] = useState<Row | null>(null);
+ 
+     const setList = (t: Tab, patch: Partial<ListState>) => setLists((l) => ({ ...l, [t]: { ...l[t], ...patch } }));
+ 
+@@ -60,7 +65,7 @@ function Rewards() {
+             axiosInstance.get(`${BASE_URL}/showroom/showroom-staff`, { timeout: 30000 }),
+         ]).then(([s, st]) => {
+             const staffRaw = st.status === 'fulfilled' ? (Array.isArray(st.value.data?.data) ? st.value.data.data : Array.isArray(st.value.data) ? st.value.data : []) : [];
+-            const staff = staffRaw.map((x: any) => ({ _id: x._id, name: x.name, rewardPoints: num(x.rewardPoints), extra: x.showroomId?.name || '', showroomId: String(x.showroomId?._id || x.showroomId || '') }));
++            const staff = staffRaw.map((x: any) => ({ _id: x._id, name: x.name, rewardPoints: num(x.rewardPoints), extra: x.showroomId?.name || (x.notListedShowroomName ? `${x.notListedShowroomName}${x.notListedPlace ? `, ${x.notListedPlace}` : ''} (not in list)` : ''), showroomId: String(x.showroomId?._id || x.showroomId || '') }));
+             setList('ShowroomStaff', st.status === 'fulfilled' ? { loading: false, rows: staff } : { loading: false, error: errText(st.reason) });
+             if (s.status === 'fulfilled') {
+                 const raw = Array.isArray(s.value.data) ? s.value.data : s.value.data?.data || [];
+@@ -193,7 +198,7 @@ function Rewards() {
+                             </li>
+                         ))}
+                     </ul>
+-                    <p className="text-xs text-white-dark mt-3">A showroom can use up to half its points as a discount on a booking. Drivers, showroom staff and marketing executives redeem reward items in their apps.</p>
++                    <p className="text-xs text-white-dark mt-3">A showroom can use up to half its points as a discount on a booking. Drivers, service centres and marketing executives redeem reward items in their apps; items are couriered to the address they give.</p>
+                 </div>
+             </div>
+ 
+@@ -215,33 +220,43 @@ function Rewards() {
+                         <thead>
+                             <tr>
+                                 <th>Name</th>
+-                                {tab === 'ShowroomStaff' && <th>Showroom</th>}
+-                                {tab === 'Showroom' && <th>Staff</th>}
++                                {tab === 'ShowroomStaff' && <th>Showroom / service centre</th>}
++                                {tab === 'Showroom' && <th>Service centre users</th>}
+                                 {tab === 'Executive' && <th>Phone</th>}
+                                 <th className="text-right">Points</th>
+-                                <th className="text-center w-24">History</th>
++                                <th className="text-center">Points history</th>
++                                <th className="text-center w-24">Redemptions</th>
++                                {isAdmin && <th className="text-center">Give points</th>}
+                             </tr>
+                         </thead>
+                         <tbody>
+                             {current.loading ? (
+-                                <tr><td colSpan={4} className="text-center py-8 text-white-dark">Loading…</td></tr>
++                                <tr><td colSpan={7} className="text-center py-8 text-white-dark">Loading…</td></tr>
+                             ) : current.error ? (
+-                                <tr><td colSpan={4} className="text-center py-8 text-danger">{current.error}. <button type="button" className="underline" onClick={load}>Try again</button></td></tr>
++                                <tr><td colSpan={7} className="text-center py-8 text-danger">{current.error}. <button type="button" className="underline" onClick={load}>Try again</button></td></tr>
+                             ) : rows.length === 0 ? (
+-                                <tr><td colSpan={4} className="text-center py-8 text-white-dark">Nothing to show</td></tr>
++                                <tr><td colSpan={7} className="text-center py-8 text-white-dark">Nothing to show</td></tr>
+                             ) : (
+                                 paged.pageRows.map((r) => (
+                                     <tr key={r._id}>
+                                         <td className="font-medium">{r.name || '—'}</td>
+-                                        {tab === 'ShowroomStaff' && <td>{r.extra || '—'}</td>}
++                                        {tab === 'ShowroomStaff' && <td className={r.extra?.endsWith('(not in list)') ? 'text-warning' : ''}>{r.extra || '—'}</td>}
+                                         {tab === 'Showroom' && <td>{r.count || 0}</td>}
+                                         {tab === 'Executive' && <td>{r.extra || '—'}</td>}
+                                         <td className="text-right font-semibold">{r.rewardPoints.toLocaleString('en-IN')}</td>
++                                        <td className="text-center">
++                                            <button type="button" className="btn btn-sm btn-outline-primary mx-auto" onClick={() => setHistoryFor(r)}>View</button>
++                                        </td>
+                                         <td className="text-center">
+                                             <button type="button" title="Redemption history" onClick={() => navigate(`/reward-details?userType=${tab}&id=${r._id}`)}>
+                                                 <IconEye className="text-primary m-auto" />
+                                             </button>
+                                         </td>
++                                        {isAdmin && (
++                                            <td className="text-center">
++                                                <button type="button" className="btn btn-sm btn-success mx-auto" onClick={() => setGrantFor(r)}>+ / − Points</button>
++                                            </td>
++                                        )}
+                                     </tr>
+                                 ))
+                             )}
+@@ -250,6 +265,21 @@ function Rewards() {
+                 </div>
+                 <Pager {...paged.pager} />
+             </div>
++
++            {historyFor && <PointsHistoryModal userType={tab} userId={historyFor._id} name={historyFor.name} onClose={() => setHistoryFor(null)} />}
++            {grantFor && (
++                <GrantPointsModal
++                    userType={tab}
++                    userId={grantFor._id}
++                    name={grantFor.name}
++                    currentPoints={grantFor.rewardPoints}
++                    onClose={() => setGrantFor(null)}
++                    onDone={(bal) => {
++                        setLists((l) => ({ ...l, [tab]: { ...l[tab], rows: l[tab].rows.map((x) => (x._id === grantFor._id ? { ...x, rewardPoints: bal } : x)) } }));
++                        setGrantFor(null);
++                    }}
++                />
++            )}
+         </div>
+     );
+ }
+diff --git a/RSA Frontend/src/pages/Rewards/RewardsItems.tsx b/RSA Frontend/src/pages/Rewards/RewardsItems.tsx
+index ebcb31a..cddd4ce 100644
+--- a/RSA Frontend/src/pages/Rewards/RewardsItems.tsx	
++++ b/RSA Frontend/src/pages/Rewards/RewardsItems.tsx	
+@@ -19,7 +19,7 @@ import { useListControls, ListToolbar, Pager } from '../../components/ui/ListCon
+ export const REWAR_CATEGORYS = {
+   Staff: "Staff",
+   Showroom: "Showroom",
+-  ShowroomStaff: "Showroom Staff",
++  ShowroomStaff: "Service Centre",
+   Driver: "Driver",
+   Executive: "Marketing Executive",
+ }
+@@ -280,7 +280,7 @@ function RewardsItem() {
+                   </li>
+                   <li>
+                     <button type="button" onClick={() => handleCategoryChange('ShowroomStaff')}>
+-                      Showroom Staff
++                      Service Centre
+                     </button>
+                   </li>
+                   <li>
+diff --git a/RSA Frontend/src/pages/Showroom/Showroom.tsx b/RSA Frontend/src/pages/Showroom/Showroom.tsx
+index 67bce6e..240f884 100644
+--- a/RSA Frontend/src/pages/Showroom/Showroom.tsx	
++++ b/RSA Frontend/src/pages/Showroom/Showroom.tsx	
+@@ -362,7 +362,7 @@ const Showroom: React.FC = () => {
+                                 <th>Photo</th>
+                                 <th>Name</th>
+                                 <th>Activity</th>
+-                                <th>Staffs</th>
++                                <th>Service centre users</th>
+                                 <th>Location</th>
+                                 <th>Helpline</th>
+                                 <th>Phone</th>
+@@ -403,7 +403,7 @@ const Showroom: React.FC = () => {
+                                         })()}
+                                     </td>
+                                     <td>
+-                                        <button type="button" className="hover:text-primary" title="Showroom staff" onClick={() => openStaffModal(items._id)}>
++                                        <button type="button" className="hover:text-primary" title="Service centre users" onClick={() => openStaffModal(items._id)}>
+                                             <IconUsersGroup />
+                                         </button>
+                                     </td>
+diff --git a/RSA Frontend/src/pages/Showroom/ShowroomDetails.tsx b/RSA Frontend/src/pages/Showroom/ShowroomDetails.tsx
+index 3781b2a..6926077 100644
+--- a/RSA Frontend/src/pages/Showroom/ShowroomDetails.tsx	
++++ b/RSA Frontend/src/pages/Showroom/ShowroomDetails.tsx	
+@@ -273,7 +273,7 @@ const ShowRoomDetails: React.FC = () => {
+                                     Sign In
+                                 </button>
+                             </form>
+-                            <p className="text-center text-gray-700 mt-3">Are you a new staff?</p>
++                            <p className="text-center text-gray-700 mt-3">New service centre user?</p>
+                             <button
+                                 onClick={() => setIsSignIn(false)}
+                                 className="w-full py-2 border border-gray-500 text-gray-700 rounded-lg hover:bg-gray-100 transition"
+diff --git a/RSA Frontend/src/pages/Showroom/ShowroomStaffModal.tsx b/RSA Frontend/src/pages/Showroom/ShowroomStaffModal.tsx
+index 9878f65..f56f148 100644
+--- a/RSA Frontend/src/pages/Showroom/ShowroomStaffModal.tsx	
++++ b/RSA Frontend/src/pages/Showroom/ShowroomStaffModal.tsx	
+@@ -98,7 +98,7 @@ const ShowroomStaffModal: React.FC<ShowroomStaffModalProps> = ({ modal, setModal
+                                         </div>
+                                     ))
+                                 ) : (
+-                                    <span>No staff found for this showroom.</span>
++                                    <span>No service centre users for this showroom yet.</span>
+                                 )}
+                             </div>
+                         </Dialog.Panel>
+diff --git a/RSA with NODE JS/Controller/ShowroomVerification.js b/RSA with NODE JS/Controller/ShowroomVerification.js
+index bcc034e..3f1c330 100644
+--- a/RSA with NODE JS/Controller/ShowroomVerification.js	
++++ b/RSA with NODE JS/Controller/ShowroomVerification.js	
+@@ -150,7 +150,10 @@ exports.verifyMonthlyVerification = asyncErrorHandler(async (req, res) => {
+     try {
+         const Points = require('../Model/points');
+         const visitPts = Number((await Points.findOne().lean())?.executiveVisitPoint) || 0;
+-        if (visitPts) await Executive.updateOne({ _id: executive._id }, { $inc: { rewardPoints: visitPts } });
++        if (visitPts) {
++            await Executive.updateOne({ _id: executive._id }, { $inc: { rewardPoints: visitPts } });
++            await require('../services/rewardLedger').recordPoints({ userModel: 'Executive', user: executive._id, points: visitPts, kind: 'visit', note: 'Monthly showroom visit' });
++        }
+     } catch (e) {
+         logger.warn({ error: e.message }, 'Visit points not given');
+     }
+diff --git a/RSA with NODE JS/Controller/booking.js b/RSA with NODE JS/Controller/booking.js
+index bef8b0f..0bfb52d 100644
+--- a/RSA with NODE JS/Controller/booking.js	
++++ b/RSA with NODE JS/Controller/booking.js	
+@@ -192,7 +192,7 @@ if (newBooking.isWhatsappBooking) {
+         });
+     } catch (error) {
+ 
+-        routeLogger.FATAL({
++        routeLogger.error({
+             fileNumber: bookingData.fileNumber,
+             doneBy: req.user || 'unknown'
+         }, 'New Booking created failed.');
+@@ -216,23 +216,60 @@ if (newBooking.isWhatsappBooking) {
+ // Controller/booking.js - Updated version
+ exports.addBookingForShowroom = async (req, res) => {
+     let bookingData = req.body;
++    // (declared outside try so the error handler below can use it too)
++    const routeLogger = LoggerFactory.createChildLogger({
++        route: '/booking/showroom/add-booking',
++        handler: 'addBookingForShowroom',
++    });
+     try {
+-
+-        const routeLogger = LoggerFactory.createChildLogger({
+-            route: '/booking/showroom/add-booking',
+-            handler: 'addBookingForShowroom',
+-        });
++        // Customer phone is the only required field
++        const mob1 = String(bookingData.mob1 || '').replace(/\D/g, '').slice(-10);
++        if (mob1.length !== 10) {
++            return res.status(400).json({ success: false, message: 'Customer phone number is not filled (10 digits).' });
++        }
++        bookingData = {
++            ...bookingData,
++            mob1,
++            customerName: String(bookingData.customerName || '').trim(),
++            customerVehicleNumber: String(bookingData.customerVehicleNumber || '').trim().toUpperCase(),
++            fileNumber: String(bookingData.fileNumber || '').trim() || `SC-${Date.now().toString().slice(-8)}`,
++        };
+ 
+         // Showroom staff always book for their own showroom (older app builds send one fixed showroom id)
++        let staffDoc = null;
+         if (req.user?.role === 'ShowroomStaff') {
+-            const own = req.user.showroomId || (await ShowroomStaff.findById(req.user.id).select('showroomId').lean())?.showroomId;
++            staffDoc = await ShowroomStaff.findById(req.user.id).select('name showroomId notListedShowroomName notListedPlace').lean();
++            const own = staffDoc?.showroomId || req.user.showroomId;
+             if (own) bookingData = { ...bookingData, showroom: own };
++            else delete bookingData.showroom;
++        }
++
++        // Service centre that signed up as "not in the list": book without a linked showroom
++        if (staffDoc && !staffDoc.showroomId) {
++            const placeNote = [staffDoc.notListedShowroomName, staffDoc.notListedPlace].filter(Boolean).join(', ');
++            const newBooking = await Booking.create({
++                ...bookingData,
++                comments: [bookingData.comments, placeNote ? `Service centre (not in list): ${placeNote}` : ''].filter(Boolean).join(' — '),
++                bookedBy: `Service centre: ${staffDoc.name}${placeNote ? ` (${placeNote})` : ''}`,
++                bookedByModel: 'ShowroomStaff',
++                createdBy: req.user._id || req.user.id,
++                showroomStaff: staffDoc._id,
++            });
++            routeLogger.info({ fileNumber: newBooking.fileNumber, doneBy: req.user || 'unknown' }, 'Booking from a service centre not in the list');
++            res.status(201).json({ message: 'Booking created successfully', booking: newBooking });
++            process.nextTick(async () => {
++                try {
++                    const populatedBooking = await Booking.findById(newBooking._id).populate('baselocation company driver provider showroom showroomStaff').lean();
++                    if (populatedBooking) io.emit("newChanges", { type: 'newBooking', bookingId: newBooking._id, newBooking: populatedBooking });
++                } catch (err) { console.error("Failed to populate and emit:", err.message); }
++            });
++            return;
+         }
+ 
+         const showroomData = await Showroom.findById(bookingData.showroom).lean();
+ 
+         if (!showroomData) {
+-            routeLogger.FATAL({
++            routeLogger.error({
+                 fileNumber: bookingData.fileNumber,
+                 doneBy: req.user || 'unknown'
+             }, 'New Booking created failed.Showroom not found. Please try another showroom');
+@@ -257,7 +294,7 @@ exports.addBookingForShowroom = async (req, res) => {
+             ...bookingData,
+             dropoffLocation: showroomData.location,
+             dropoffLatitudeAndLongitude: showroomData.latitudeAndLongitude,
+-            bookedBy: bookedByModel === 'ShowroomStaff' ? `Staff: ${showroomStaff?.name}` : "Showroom",
++            bookedBy: bookedByModel === 'ShowroomStaff' ? `Service centre: ${showroomStaff?.name}` : "Showroom",
+             bookedByModel: bookedByModel,
+             createdBy: req.user._id || req.user.id,
+             // Add showroom staff reference if it's a staff member
+@@ -298,7 +335,7 @@ exports.addBookingForShowroom = async (req, res) => {
+         });
+     } catch (error) {
+ 
+-        routeLogger.FATAL({
++        routeLogger.error({
+             fileNumber: bookingData.fileNumber,
+             doneBy: req.user || 'unknown'
+         }, 'New Booking created failed.');
+@@ -347,7 +384,7 @@ exports.addBookingForShowroomStaff = async (req, res) => {
+         // Get showroom data from staff's showroomId
+         const showroomData = await Showroom.findById(showroomStaff.showroomId).lean();
+         if (!showroomData) {
+-            routeLogger.FATAL({
++            routeLogger.error({
+                 fileNumber: bookingData.fileNumber,
+                 staffId: req.user.id
+             }, 'Showroom not found for staff.');
+@@ -2406,8 +2443,9 @@ exports.updateFilenumber = async (req, res) => {
+  * Points come from the Points settings (Rewards page): showRoomBookingPoint / showRoomStaffBookingPoint.
+  */
+ async function awardShowroomBookingPoints(booking) {
+-    if (!booking || !booking.showroom) return;
++    if (!booking) return;
+     if (!['Showroom', 'ShowroomStaff'].includes(booking.bookedByModel)) return;
++    if (!booking.showroom && booking.bookedByModel !== 'ShowroomStaff') return;
+     const Points = require('../Model/points');
+     const settings = await Points.findOne().lean();
+     const showroomPts = Number(settings?.showRoomBookingPoint) || 0;
+@@ -2422,13 +2460,16 @@ async function awardShowroomBookingPoints(booking) {
+     ).setOptions({ _includeHidden: true });
+     if (!claimed) return;
+ 
++    const { recordPoints } = require('../services/rewardLedger');
+     const showroomId = booking.showroom?._id || booking.showroom;
+-    if (showroomPts) {
++    if (showroomPts && showroomId) {
+         await Showroom.updateOne({ _id: showroomId }, { $inc: { rewardPoints: showroomPts } });
++        await recordPoints({ userModel: 'Showroom', user: showroomId, points: showroomPts, kind: 'booking', booking: booking._id, fileNumber: booking.fileNumber, note: 'Booking verified' });
+     }
+     const staffId = booking.bookedByModel === 'ShowroomStaff' ? (booking.showroomStaff?._id || booking.showroomStaff || booking.createdBy) : null;
+     if (staffPts && staffId && mongoose.Types.ObjectId.isValid(String(staffId))) {
+         await ShowroomStaff.updateOne({ _id: staffId }, { $inc: { rewardPoints: staffPts } });
++        await recordPoints({ userModel: 'ShowroomStaff', user: staffId, points: staffPts, kind: 'booking', booking: booking._id, fileNumber: booking.fileNumber, note: 'Booking verified' });
+     }
+ }
+ exports.awardShowroomBookingPoints = awardShowroomBookingPoints;
+@@ -2448,7 +2489,10 @@ async function awardDriverAndExecutivePoints(booking) {
+     if (driverPts && driverId && mongoose.Types.ObjectId.isValid(String(driverId))) {
+         const claimed = await Booking.findOneAndUpdate({ _id: booking._id, driverPointsAwarded: { $ne: true } }, { $set: { driverPointsAwarded: true } })
+             .setOptions({ _includeHidden: true });
+-        if (claimed) await Driver.updateOne({ _id: driverId }, { $inc: { rewardPoints: driverPts } });
++        if (claimed) {
++            await Driver.updateOne({ _id: driverId }, { $inc: { rewardPoints: driverPts } });
++            await require('../services/rewardLedger').recordPoints({ userModel: 'Driver', user: driverId, points: driverPts, kind: 'booking', booking: booking._id, fileNumber: booking.fileNumber, note: 'Case verified' });
++        }
+     }
+ 
+     const showroomId = booking.showroom?._id || booking.showroom;
+@@ -2457,7 +2501,10 @@ async function awardDriverAndExecutivePoints(booking) {
+         if (sr?.addedBy && mongoose.Types.ObjectId.isValid(String(sr.addedBy))) {
+             const claimed = await Booking.findOneAndUpdate({ _id: booking._id, executivePointsAwarded: { $ne: true } }, { $set: { executivePointsAwarded: true } })
+                 .setOptions({ _includeHidden: true });
+-            if (claimed) await require('../Model/executive').updateOne({ _id: sr.addedBy }, { $inc: { rewardPoints: execPts } });
++            if (claimed) {
++                await require('../Model/executive').updateOne({ _id: sr.addedBy }, { $inc: { rewardPoints: execPts } });
++                await require('../services/rewardLedger').recordPoints({ userModel: 'Executive', user: sr.addedBy, points: execPts, kind: 'booking', booking: booking._id, fileNumber: booking.fileNumber, note: 'Booking from your showroom verified' });
++            }
+         }
+     }
+ }
+@@ -2848,6 +2895,11 @@ exports.postFeedback = async (req, res) => {
+                     { $inc: { rewardPoints: pointsDelta } },
+                     { new: true }
+                 );
++                await require('../services/rewardLedger').recordPoints({
++                    userModel: 'Driver', user: booking.driver, points: pointsDelta, kind: 'feedback',
++                    booking: booking._id, fileNumber: booking.fileNumber,
++                    note: firstFeedback ? 'Customer feedback points' : 'Customer feedback changed',
++                });
+             }
+         }
+ 
+@@ -3869,14 +3921,22 @@ exports.getBookingsForShowroom = async (req, res) => {
+ 
+ exports.getBookingsForShowroomStaff = async (req, res) => {
+     try {
+-        const { status, search, page = 1, limit = 10 } = req.query;
++        const { status, search, group, page = 1, limit = 10 } = req.query;
+         const staffId = new mongoose.Types.ObjectId(req.user.id);
+ 
+         // Build query with proper status handling
+         const query = { createdBy: staffId };
+ 
+-        // Handle status (array or single value)
+-        if (status) {
++        // Service Centre app tabs
++        const GROUPS = {
++            pending: ['Booking Added', 'Scheduled', 'called to customer', 'Order Received'],
++            ongoing: ['On the way to pickup location', 'Vehicle Picked', 'Vehicle Confirmed', 'On the way to dropoff location', 'Vehicle Dropped'],
++            completed: ['Order Completed'],
++            cancelled: ['Cancelled', 'Rejected'],
++        };
++        if (group && GROUPS[group]) {
++            query.status = { $in: GROUPS[group] };
++        } else if (status) {
+             if (Array.isArray(status)) {
+                 query.status = { $ne: "Order Completed" };
+             } else {
+@@ -3895,7 +3955,16 @@ exports.getBookingsForShowroomStaff = async (req, res) => {
+             ];
+         }
+ 
+-        console.log("Final query:", JSON.stringify(query, null, 2));
++        // counts for the app's home screen / tabs (only when asked, it is one small query)
++        let counts;
++        if (req.query.withCounts === 'true' || req.query.withCounts === true) {
++            const rows = await Booking.aggregate([
++                { $match: { createdBy: staffId } },
++                { $group: { _id: '$status', n: { $sum: 1 } } },
++            ]);
++            const by = Object.fromEntries(rows.map((r) => [r._id, r.n]));
++            counts = Object.fromEntries(Object.entries(GROUPS).map(([k, list]) => [k, list.reduce((t, st) => t + (by[st] || 0), 0)]));
++        }
+ 
+         // Execute queries
+         const [total, bookings] = await Promise.all([
+@@ -3942,7 +4011,8 @@ exports.getBookingsForShowroomStaff = async (req, res) => {
+                     page: parseInt(page, 10),
+                     limit: parseInt(limit, 10),
+                     totalPages: Math.ceil(total / parseInt(limit, 10))
+-                }
++                },
++                ...(counts ? { counts } : {})
+             }
+         });
+ 
+diff --git a/RSA with NODE JS/Controller/reports.js b/RSA with NODE JS/Controller/reports.js
+index b4fedba..838e5ce 100644
+--- a/RSA with NODE JS/Controller/reports.js	
++++ b/RSA with NODE JS/Controller/reports.js	
+@@ -295,3 +295,130 @@ exports.showroomBookings = asyncErrorHandler(async (req, res) => {
+ });
+ 
+ exports._test = { bookingFilter, dateRange, flatten, summarise };
++
++// ---------------------------------------------------------------------------
++// GET /reports/showroom-insights?from=YYYY-MM-DD&to=YYYY-MM-DD&district=&source=all|showroom|service-centre|office&status=all|completed|open|cancelled
++// Advanced Showroom Bookings Report: totals, top showrooms, top service centre users, service types, daily trend.
++// ---------------------------------------------------------------------------
++exports.showroomInsights = async (req, res) => {
++    try {
++        const mongoose = require('mongoose');
++        const Booking = require('../Model/booking');
++        const Showroom = require('../Model/showroom');
++        const ShowroomStaff = require('../Model/showroomStaff');
++
++        const day = (v, end) => {
++            if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(String(v))) return null;
++            const d = new Date(`${v}T00:00:00+05:30`);
++            if (end) d.setDate(d.getDate() + 1);
++            return d;
++        };
++        const to = day(req.query.to, true) || new Date();
++        const from = day(req.query.from) || new Date(to.getTime() - 60 * 24 * 3600 * 1000);
++        if (from >= to) return res.status(400).json({ success: false, message: '"From" date must be before "To" date.' });
++
++        const match = { createdAt: { $gte: from, $lt: to }, showroom: { $ne: null } };
++
++        const source = String(req.query.source || 'all');
++        if (source === 'showroom') match.bookedByModel = 'Showroom';
++        else if (source === 'service-centre') match.bookedByModel = 'ShowroomStaff';
++        else if (source === 'office') match.bookedByModel = { $nin: ['Showroom', 'ShowroomStaff'] };
++
++        const status = String(req.query.status || 'all');
++        if (status === 'completed') match.status = 'Order Completed';
++        else if (status === 'cancelled') match.status = { $in: ['Cancelled', 'Rejected'] };
++        else if (status === 'open') match.status = { $nin: ['Order Completed', 'Cancelled', 'Rejected'] };
++
++        const district = String(req.query.district || '').trim();
++        let showroomFilter = null;
++        if (district) {
++            const ids = await Showroom.find({ district }).select('_id').lean();
++            showroomFilter = ids.map((s) => s._id);
++            match.showroom = { $in: showroomFilter };
++        }
++
++        const [summary, byShowroom, byStaff, byService, trend, totalShowrooms, districts] = await Promise.all([
++            Booking.aggregate([
++                { $match: match },
++                {
++                    $group: {
++                        _id: null,
++                        bookings: { $sum: 1 },
++                        completed: { $sum: { $cond: [{ $eq: ['$status', 'Order Completed'] }, 1, 0] } },
++                        cancelled: { $sum: { $cond: [{ $in: ['$status', ['Cancelled', 'Rejected']] }, 1, 0] } },
++                        amount: { $sum: { $ifNull: ['$totalAmount', 0] } },
++                        fromServiceCentre: { $sum: { $cond: [{ $eq: ['$bookedByModel', 'ShowroomStaff'] }, 1, 0] } },
++                        fromShowroom: { $sum: { $cond: [{ $eq: ['$bookedByModel', 'Showroom'] }, 1, 0] } },
++                        showrooms: { $addToSet: '$showroom' },
++                    },
++                },
++                { $project: { _id: 0, bookings: 1, completed: 1, cancelled: 1, amount: 1, fromServiceCentre: 1, fromShowroom: 1, activeShowrooms: { $size: '$showrooms' } } },
++            ]),
++            Booking.aggregate([
++                { $match: match },
++                {
++                    $group: {
++                        _id: '$showroom',
++                        bookings: { $sum: 1 },
++                        completed: { $sum: { $cond: [{ $eq: ['$status', 'Order Completed'] }, 1, 0] } },
++                        cancelled: { $sum: { $cond: [{ $in: ['$status', ['Cancelled', 'Rejected']] }, 1, 0] } },
++                        amount: { $sum: { $ifNull: ['$totalAmount', 0] } },
++                        fromServiceCentre: { $sum: { $cond: [{ $eq: ['$bookedByModel', 'ShowroomStaff'] }, 1, 0] } },
++                        last: { $max: '$createdAt' },
++                    },
++                },
++                { $sort: { bookings: -1 } },
++                { $limit: 200 },
++                { $lookup: { from: 'showrooms', localField: '_id', foreignField: '_id', as: 's' } },
++                { $unwind: { path: '$s', preserveNullAndEmptyArrays: true } },
++                { $project: { _id: 1, bookings: 1, completed: 1, cancelled: 1, amount: 1, fromServiceCentre: 1, last: 1, name: '$s.name', district: '$s.district', location: '$s.location', phone: '$s.phone', rewardPoints: '$s.rewardPoints' } },
++            ]),
++            Booking.aggregate([
++                { $match: { ...match, bookedByModel: 'ShowroomStaff' } },
++                { $group: { _id: { $ifNull: ['$showroomStaff', '$createdBy'] }, bookings: { $sum: 1 }, completed: { $sum: { $cond: [{ $eq: ['$status', 'Order Completed'] }, 1, 0] } }, last: { $max: '$createdAt' } } },
++                { $sort: { bookings: -1 } },
++                { $limit: 15 },
++            ]),
++            Booking.aggregate([
++                { $match: match },
++                { $group: { _id: '$serviceType', bookings: { $sum: 1 } } },
++                { $sort: { bookings: -1 } },
++                { $limit: 8 },
++                { $lookup: { from: 'servicetypes', localField: '_id', foreignField: '_id', as: 't' } },
++                { $project: { bookings: 1, name: { $ifNull: [{ $arrayElemAt: ['$t.serviceName', 0] }, 'Not set'] } } },
++            ]),
++            Booking.aggregate([
++                { $match: match },
++                { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kolkata' } }, bookings: { $sum: 1 } } },
++                { $sort: { _id: 1 } },
++            ]),
++            Showroom.countDocuments(district ? { district } : {}),
++            Showroom.distinct('district'),
++        ]);
++
++        // names for the top service centre users
++        const staffIds = byStaff.map((r) => r._id).filter((id) => mongoose.Types.ObjectId.isValid(String(id)));
++        const staff = await ShowroomStaff.find({ _id: { $in: staffIds } })
++            .select('name phoneNumber showroomId notListedShowroomName rewardPoints')
++            .populate('showroomId', 'name')
++            .lean();
++        const staffById = Object.fromEntries(staff.map((s) => [String(s._id), s]));
++
++        return res.json({
++            success: true,
++            range: { from, to },
++            summary: { bookings: 0, completed: 0, cancelled: 0, amount: 0, fromServiceCentre: 0, fromShowroom: 0, activeShowrooms: 0, ...(summary[0] || {}), totalShowrooms },
++            showrooms: byShowroom,
++            serviceCentreUsers: byStaff.map((r) => {
++                const s = staffById[String(r._id)] || {};
++                return { _id: r._id, bookings: r.bookings, completed: r.completed, last: r.last, name: s.name || 'Unknown', phone: s.phoneNumber || '', showroom: s.showroomId?.name || (s.notListedShowroomName ? `${s.notListedShowroomName} (not in list)` : ''), rewardPoints: s.rewardPoints || 0 };
++            }),
++            serviceTypes: byService,
++            trend: trend.map((t) => ({ day: t._id, bookings: t.bookings })),
++            districts: districts.filter(Boolean).sort(),
++        });
++    } catch (error) {
++        console.error('showroomInsights error:', error);
++        return res.status(500).json({ success: false, message: 'Could not build the report.' });
++    }
++};
+diff --git a/RSA with NODE JS/Controller/reward.js b/RSA with NODE JS/Controller/reward.js
+index 95ffa96..7fd2366 100644
+--- a/RSA with NODE JS/Controller/reward.js	
++++ b/RSA with NODE JS/Controller/reward.js	
+@@ -10,6 +10,53 @@ const { createAddress } = require('../services/address.service');
+ const asyncErrorHandler = require('../Middileware/asyncErrorHandler');
+ const { NotFoundError, BadRequestError } = require('../Middileware/errorHandler');
+ const { StatusCodes } = require('http-status-codes');
++const RewardLedger = require('../Model/rewardLedger');
++const { recordPoints, actorOf } = require('../services/rewardLedger');
++
++const USER_MODELS = ['ShowroomStaff', 'Staff', 'Driver', 'Executive', 'Showroom'];
++const userModelFor = (type) => {
++  switch (type) {
++    case 'ShowroomStaff': return ShowroomStaff;
++    case 'Staff': return Staff;
++    case 'Driver': return Driver;
++    case 'Executive': return require('../Model/executive');
++    case 'Showroom': return Showroom;
++    default: return null;
++  }
++};
++
++// Courier address for a reward item: parse + check every required field before any points move
++// Apps that do not collect an address yet (driver / executive / older builds) send none:
++// the redemption is still taken and marked "address missing" so the office calls them.
++async function checkedAddress(address) {
++  if (!address || (typeof address === 'string' && !address.trim())) return null;
++  let a = address;
++  if (typeof a === 'string') {
++    try { a = JSON.parse(a); } catch (e) { throw new Error('Address is not valid. Please fill it again.'); }
++  }
++  const Address = require('../Model/address');
++  const clean = (v) => String(v ?? '').trim();
++  const digits = (v) => clean(v).replace(/\D/g, '').slice(-10);
++  const doc = new Address({
++    fullName: clean(a.fullName || a.name),
++    phone: digits(a.phone),
++    whatsappNumber: digits(a.whatsappNumber || a.phone),
++    email: clean(a.email) || undefined,
++    addressLine1: clean(a.addressLine1 || a.address),
++    addressLine2: clean(a.addressLine2) || undefined,
++    city: clean(a.city),
++    state: clean(a.state) || 'Kerala',
++    pinCode: clean(a.pinCode || a.pincode).replace(/\D/g, ''),
++    addressType: ['Home', 'Work', 'Other'].includes(a.addressType) ? a.addressType : 'Work',
++  });
++  try {
++    await doc.validate();
++  } catch (e) {
++    const first = Object.values(e.errors || {})[0];
++    throw new Error(first?.message || 'Address is incomplete.');
++  }
++  return doc;
++}
+ 
+ // Create a new reward
+ exports.createReward = async (req, res) => {
+@@ -118,7 +165,8 @@ exports.deleteReward = async (req, res) => {
+ };
+ 
+ exports.redeemReward = async (req, res) => {
+-  const { rewardId = '', rewardFor, userId, bookingId = '', staffId, userType, address } = req.query;
++  const src = req.method === 'GET' ? req.query : { ...req.query, ...(req.body || {}) };
++  const { rewardId = '', rewardFor, userId, bookingId = '', staffId, userType, address } = src;
+ 
+   try {
+     const tokenRole = req.user?.role || req.user?.user?.role;
+@@ -128,23 +176,28 @@ exports.redeemReward = async (req, res) => {
+         return res.status(403).json({ success: false, message: 'You can only redeem your own points.' });
+       }
+     }
++    // App users (driver / service centre staff) can only redeem their own points
++    if (['Driver', 'driver', 'ShowroomStaff'].includes(tokenRole) && rewardFor !== 'Showroom' && forWhom !== String(req.user.id)) {
++      return res.status(403).json({ success: false, message: 'You can only redeem your own points.' });
++    }
+ 
+     let redemption
+ 
+     if (rewardFor === 'Showroom') {
+       redemption = await manageRewardRedeemForShowroom(userId, bookingId);
+     } else {
+-      redemption = await manageRewardRedeem(rewardId, userId || staffId, rewardFor || userType, address);
++      redemption = await manageRewardRedeem(rewardId, userId || staffId, rewardFor || userType, address, req);
+     }
+ 
+     return res.status(201).json({
+       success: true,
+       data: redemption,
+-      message: 'Redemption redeemed successfull.',
++      message: 'Redemption request sent. We will courier your reward after approval.',
+     });
+   } catch (error) {
+     console.error('[REDEEM ERROR]', error);
+-    return res.status(500).json({
++    const userFacing = /address|PIN|mobile|name|required|Insufficient|stock|not available|not found|Invalid/i.test(error.message || '');
++    return res.status(userFacing ? 400 : 500).json({
+       success: false,
+       message: error.message || 'Internal server error',
+       ...(process.env.NODE_ENV === 'development' && { stack: error.stack })
+@@ -153,7 +206,9 @@ exports.redeemReward = async (req, res) => {
+ };
+ 
+ 
+-const manageRewardRedeem = async (rewardId, userId, rewardFor, address) => {
++const manageRewardRedeem = async (rewardId, userId, rewardFor, address, req) => {
++  // reward items are couriered: when an address is sent it must be complete before any points move
++  const addressDoc = await checkedAddress(address);
+   const session = await mongoose.startSession();
+   let historyRedeem = null;
+ 
+@@ -197,21 +252,17 @@ const manageRewardRedeem = async (rewardId, userId, rewardFor, address) => {
+         throw new Error(`Insufficient points. Available points (${useAblePoints})`);
+       }
+ 
+-      let addressId
+-      if (address) {
+-        addressId = await createAddress(address)
+-      }
++      if (addressDoc) await addressDoc.save({ session });
+ 
+       historyRedeem = new Redemption({
+         reward: reward._id,
+         user: user._id,
+-        redeemByModel: rewardFor
++        redeemByModel: rewardFor,
++        ...(addressDoc ? { address: addressDoc._id } : {}),
++        status: 'pending',
++        pointsUsed: reward.pointsRequired,
+       });
+ 
+-      if (addressId) {
+-        historyRedeem.address = addressId
+-      }
+-
+       reward.stock -= 1;
+       user.rewardPoints -= reward.pointsRequired;
+       reward.TotalRedeem = (reward.TotalRedeem || 0) + 1;
+@@ -223,6 +274,10 @@ const manageRewardRedeem = async (rewardId, userId, rewardFor, address) => {
+       ]);
+     });
+ 
++    await recordPoints({
++      userModel: rewardFor, user: historyRedeem.user, points: -Number(historyRedeem.pointsUsed || 0),
++      kind: 'redeem', redemption: historyRedeem._id, note: 'Redeemed a reward item', ...actorOf(req),
++    });
+     return historyRedeem;
+   } catch (err) {
+     console.error('[TRANSACTION FAILED]', err);
+@@ -261,6 +316,10 @@ const manageRewardRedeemForShowroom = async (showroomId, bookingId) => {
+   showroom.rewardPoints -= pointsToUse;
+ 
+   await Promise.all([booking.save(), showroom.save()]);
++  await recordPoints({
++    userModel: 'Showroom', user: showroom._id, points: -pointsToUse, kind: 'discount',
++    booking: booking._id, fileNumber: booking.fileNumber, note: 'Used as discount on a booking',
++  });
+ 
+   return {
+     message: 'Reward applied successfully',
+@@ -394,6 +453,11 @@ exports.redeemShowroomPoint = async (req, res) => {
+       if (!showroom) return res.status(404).json({ success: false, message: 'Showroom not found.' });
+     }
+ 
++    await recordPoints({
++      userModel: 'Showroom', user: showroom._id, points: -amount, kind: 'discount',
++      note: amount > 0 ? 'Used as discount on a booking' : 'Discount returned (booking edited)', ...actorOf(req),
++    });
++
+     return res.status(200).json({
+       success: true,
+       message: amount > 0 ? 'Reward point redeemed successfully' : 'Reward points returned',
+@@ -409,30 +473,40 @@ exports.redeemShowroomPoint = async (req, res) => {
+ 
+ // Get All redemptions
+ exports.getAllRedeems = asyncErrorHandler(async (req, res) => {
+-
+   const redeems = await Redemption.find()
+     .populate('reward')
+     .populate('address')
+-    .sort({ createdAt: -1 });
+-
+-  const populatedRedeems = await Promise.all(
+-    redeems.map(async (redemption) => {
+-      if (redemption.user && redemption.redeemByModel) {
+-        const userModel = mongoose.model(redemption.redeemByModel);
+-        const user = await userModel.findById(redemption.user);
+-        return {
+-          ...redemption.toObject(),
+-          user: user
+-        };
+-      }
+-      return redemption;
+-    })
+-  );
++    .sort({ createdAt: -1 })
++    .lean();
++
++  // load the people in one query per type (was one query per redemption)
++  const idsByModel = {};
++  redeems.forEach((r) => {
++    if (r.user && r.redeemByModel && mongoose.Types.ObjectId.isValid(String(r.user))) {
++      (idsByModel[r.redeemByModel] = idsByModel[r.redeemByModel] || new Set()).add(String(r.user));
++    }
++  });
++  const people = {};
++  await Promise.all(Object.entries(idsByModel).map(async ([model, ids]) => {
++    if (!mongoose.modelNames().includes(model)) return;
++    const list = await mongoose.model(model).find({ _id: { $in: [...ids] } })
++      .select('name phone phoneNumber mobile rewardPoints showroomId notListedShowroomName')
++      .populate(model === 'ShowroomStaff' ? { path: 'showroomId', select: 'name' } : '')
++      .lean();
++    list.forEach((u) => { people[`${model}:${u._id}`] = u; });
++  }));
++
++  const statusOf = (r) => r.status || (r.rejected ? 'rejected' : r.approval ? 'approved' : 'pending');
++  const data = redeems.map((r) => ({
++    ...r,
++    status: statusOf(r),
++    user: people[`${r.redeemByModel}:${r.user}`] || r.user,
++  }));
+ 
+   return res.status(StatusCodes.OK).json({
+     success: true,
+     message: "All redeems fetched successfully",
+-    data: populatedRedeems,
++    data,
+   });
+ });
+ 
+@@ -461,6 +535,9 @@ exports.approveRedeemById = asyncErrorHandler(async (req, res) => {
+     {
+       approval: true,
+       rejected: false,
++      status: 'approved',
++      approvedAt: new Date(),
++      ...(req.body?.adminNote ? { adminNote: String(req.body.adminNote).trim() } : {}),
+     },
+     { new: true, runValidators: true }
+   );
+@@ -481,25 +558,32 @@ exports.rejectRedeemById = asyncErrorHandler(async (req, res) => {
+ 
+   // Flip to rejected only once (atomic) so points are never returned twice
+   const redemption = await Redemption.findOneAndUpdate(
+-    { _id: id, rejected: { $ne: true } },
+-    { approval: false, rejected: true },
++    { _id: id, rejected: { $ne: true }, status: { $nin: ['dispatched', 'delivered'] } },
++    {
++      approval: false, rejected: true, status: 'rejected', rejectedAt: new Date(),
++      ...(req.body?.adminNote ? { adminNote: String(req.body.adminNote).trim() } : {}),
++    },
+     { new: true }
+   );
+   if (!redemption) {
+     const exists = await Redemption.exists({ _id: id });
+     if (!exists) throw new NotFoundError('Redemption not found');
+-    throw new BadRequestError('Redemption is already rejected');
++    throw new BadRequestError('This redemption is already rejected, or the reward has already been sent.');
+   }
+ 
+   // Return the points to the user and the item to stock
+   let refunded = 0;
+   const reward = await Reward.findById(redemption.reward);
+   if (reward) {
+-    refunded = Number(reward.pointsRequired) || 0;
++    refunded = Number(redemption.pointsUsed) || Number(reward.pointsRequired) || 0;
+     await Reward.updateOne({ _id: reward._id }, { $inc: { stock: 1, TotalRedeem: -1 } });
+     const modelName = redemption.redeemByModel;
+     if (refunded > 0 && modelName && mongoose.modelNames().includes(modelName)) {
+       await mongoose.model(modelName).updateOne({ _id: redemption.user }, { $inc: { rewardPoints: refunded } });
++      await recordPoints({
++        userModel: modelName, user: redemption.user, points: refunded, kind: 'refund',
++        redemption: redemption._id, note: `Redemption rejected${redemption.adminNote ? ': ' + redemption.adminNote : ''}`, ...actorOf(req),
++      });
+     }
+   }
+ 
+@@ -509,3 +593,151 @@ exports.rejectRedeemById = asyncErrorHandler(async (req, res) => {
+     data: redemption,
+   });
+ });
++
++// ---------------------------------------------------------------------------
++// Delivery workflow, history, admin grant
++// ---------------------------------------------------------------------------
++
++// PATCH /reward/dispatch-redeem/:id  { courierName, trackingNumber, adminNote }
++exports.dispatchRedeemById = asyncErrorHandler(async (req, res) => {
++  const { id } = req.params;
++  if (!mongoose.Types.ObjectId.isValid(id)) throw new BadRequestError('Redemption id is missing.');
++  const courierName = String(req.body?.courierName || '').trim();
++  const trackingNumber = String(req.body?.trackingNumber || '').trim();
++  if (!courierName) throw new BadRequestError('Courier name is not filled.');
++
++  const updated = await Redemption.findOneAndUpdate(
++    { _id: id, status: { $in: ['approved', 'pending'] }, rejected: { $ne: true } },
++    {
++      status: 'dispatched', approval: true, dispatchedAt: new Date(), courierName, trackingNumber,
++      ...(req.body?.adminNote ? { adminNote: String(req.body.adminNote).trim() } : {}),
++    },
++    { new: true }
++  );
++  if (!updated) throw new BadRequestError('Only pending or approved redemptions can be marked as sent.');
++  return res.status(StatusCodes.OK).json({ success: true, message: 'Marked as sent by courier', data: updated });
++});
++
++// PATCH /reward/deliver-redeem/:id
++exports.deliverRedeemById = asyncErrorHandler(async (req, res) => {
++  const { id } = req.params;
++  if (!mongoose.Types.ObjectId.isValid(id)) throw new BadRequestError('Redemption id is missing.');
++  const updated = await Redemption.findOneAndUpdate(
++    { _id: id, status: { $in: ['approved', 'dispatched'] }, rejected: { $ne: true } },
++    { status: 'delivered', approval: true, deliveredAt: new Date(), ...(req.body?.adminNote ? { adminNote: String(req.body.adminNote).trim() } : {}) },
++    { new: true }
++  );
++  if (!updated) throw new BadRequestError('Only approved or sent redemptions can be marked as delivered.');
++  return res.status(StatusCodes.OK).json({ success: true, message: 'Marked as delivered', data: updated });
++});
++
++// GET /reward/pending-count — for the dashboard alert
++exports.getPendingRedeemCount = asyncErrorHandler(async (req, res) => {
++  const [pending, approved, dispatched] = await Promise.all([
++    Redemption.countDocuments({ rejected: { $ne: true }, approval: { $ne: true }, status: { $in: ['pending', null] } }),
++    Redemption.countDocuments({ status: 'approved' }),
++    Redemption.countDocuments({ status: 'dispatched' }),
++  ]);
++  const latest = await Redemption.findOne({ rejected: { $ne: true }, approval: { $ne: true } })
++    .sort({ createdAt: -1 }).select('createdAt').lean();
++  return res.status(StatusCodes.OK).json({ success: true, pending, toSend: approved, onTheWay: dispatched, latestAt: latest?.createdAt || null });
++});
++
++// GET /reward/history?userType=Driver&userId=...  (admin site: anyone; apps: only their own)
++exports.getPointsHistory = asyncErrorHandler(async (req, res) => {
++  const tokenRole = req.user?.role || req.user?.user?.role;
++  const adminSite = ['Admin', 'Staff'].includes(tokenRole);
++  const userType = String(req.query.userType || '');
++  const userId = String(req.query.userId || (adminSite ? '' : req.user?.id || ''));
++  if (!USER_MODELS.includes(userType) || !mongoose.Types.ObjectId.isValid(userId)) {
++    throw new BadRequestError('userType and userId are required.');
++  }
++  if (!adminSite && String(userId) !== String(req.user?.id) && !(tokenRole === 'Showroom' && userType === 'Showroom')) {
++    return res.status(403).json({ success: false, message: 'You can only see your own points.' });
++  }
++  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
++  const [rows, user] = await Promise.all([
++    RewardLedger.find({ userModel: userType, user: userId }).sort({ createdAt: -1 }).limit(limit).lean(),
++    userModelFor(userType).findById(userId).select('name rewardPoints').lean(),
++  ]);
++  const totals = await RewardLedger.aggregate([
++    { $match: { userModel: userType, user: new mongoose.Types.ObjectId(userId) } },
++    { $group: { _id: null, earned: { $sum: { $cond: [{ $gt: ['$points', 0] }, '$points', 0] } }, used: { $sum: { $cond: [{ $lt: ['$points', 0] }, '$points', 0] } } } },
++  ]);
++  return res.status(StatusCodes.OK).json({
++    success: true,
++    balance: Number(user?.rewardPoints || 0),
++    name: user?.name || '',
++    earned: totals[0]?.earned || 0,
++    used: Math.abs(totals[0]?.used || 0),
++    data: rows,
++  });
++});
++
++// GET /reward/my-points — app users: current points + last 30 changes
++exports.getMyPoints = asyncErrorHandler(async (req, res) => {
++  const role = req.user?.role || req.user?.user?.role;
++  const map = { ShowroomStaff: 'ShowroomStaff', Driver: 'Driver', driver: 'Driver', executive: 'Executive', Executive: 'Executive', Showroom: 'Showroom' };
++  const userType = map[role];
++  if (!userType) throw new BadRequestError('Points are not available for this login.');
++  const userId = req.user.id || req.user._id;
++  const [user, rows, redemptions] = await Promise.all([
++    userModelFor(userType).findById(userId).select('name rewardPoints').lean(),
++    RewardLedger.find({ userModel: userType, user: userId }).sort({ createdAt: -1 }).limit(30).lean(),
++    Redemption.find({ user: String(userId) }).populate('reward', 'name image pointsRequired').sort({ createdAt: -1 }).limit(30).lean(),
++  ]);
++  return res.status(StatusCodes.OK).json({
++    success: true,
++    userType,
++    rewardPoints: Number(user?.rewardPoints || 0),
++    history: rows,
++    redemptions,
++  });
++});
++
++// POST /reward/grant  { userType, userId, points, reason, password }
++// Admin only, and only after re-entering the admin login password. Points can be + or -.
++exports.grantPoints = asyncErrorHandler(async (req, res) => {
++  const bcrypt = require('bcrypt');
++  const Admin = require('../Model/admin');
++  const role = req.user?.user?.role || req.user?.role;
++  if (role !== 'Admin') return res.status(403).json({ success: false, message: 'Only the admin can give points directly.' });
++
++  const { userType, userId, password } = req.body || {};
++  const points = Math.trunc(Number(req.body?.points));
++  const reason = String(req.body?.reason || '').trim();
++  if (!USER_MODELS.includes(userType) || !mongoose.Types.ObjectId.isValid(userId)) throw new BadRequestError('Select who should get the points.');
++  if (!Number.isFinite(points) || points === 0) throw new BadRequestError('Points is not filled (use a minus sign to take points away).');
++  if (Math.abs(points) > 100000) throw new BadRequestError('Points must be under 1,00,000 in one go.');
++  if (reason.length < 3) throw new BadRequestError('Reason is not filled.');
++  if (!password) throw new BadRequestError('Password is not filled.');
++
++  const admin = await Admin.findById(req.user.id || req.user._id).select('password email').lean();
++  if (!admin || !admin.password || !(await bcrypt.compare(String(password), admin.password))) {
++    return res.status(401).json({ success: false, message: 'Wrong password. Points were not changed.' });
++  }
++
++  const Model = userModelFor(userType);
++  const filter = { _id: userId };
++  if (points < 0) filter.rewardPoints = { $gte: Math.abs(points) }; // never below zero
++  const updated = await Model.findOneAndUpdate(filter, { $inc: { rewardPoints: points } }, { new: true }).select('name rewardPoints').lean();
++  if (!updated) {
++    const exists = await Model.findById(userId).select('rewardPoints').lean();
++    if (!exists) throw new NotFoundError('That person was not found.');
++    throw new BadRequestError(`Cannot take away more than they have (${exists.rewardPoints || 0} points).`);
++  }
++
++  await recordPoints({
++    userModel: userType, user: userId, points, kind: 'admin',
++    note: reason, by: String(admin._id), byName: admin.email || 'Admin',
++  });
++  try {
++    require('../services/audit').recordAction?.(req, { action: 'reward.grant', target: `${userType}:${userId}`, detail: `${points} pts — ${reason}` });
++  } catch (e) { /* audit is optional */ }
++
++  return res.status(StatusCodes.OK).json({
++    success: true,
++    message: `${points > 0 ? 'Added' : 'Took away'} ${Math.abs(points)} points ${points > 0 ? 'to' : 'from'} ${updated.name || 'the account'}. New balance: ${updated.rewardPoints}.`,
++    data: updated,
++  });
++});
+diff --git a/RSA with NODE JS/Controller/showroom.js b/RSA with NODE JS/Controller/showroom.js
+index 9c34e12..2656b66 100644
+--- a/RSA with NODE JS/Controller/showroom.js	
++++ b/RSA with NODE JS/Controller/showroom.js	
+@@ -720,15 +720,19 @@ async function findStaffForLogin(phoneInput, showroomAsked) {
+   // Staff numbers are stored as numbers; one person may be staff at more than one showroom
+   const staffList = await ShowroomStaff.find({ phoneNumber: Number(digits) }).lean();
+   if (!staffList.length) {
+-    return { error: [400, "This number is not registered as showroom staff. Please sign up with your showroom's link."] };
++    return { error: [400, "This number is not registered. Please sign up first."] };
+   }
+ 
+   // Use the showroom the app asked for when this person belongs to it, otherwise the staff member's own showroom.
+   // (Older app builds always send one fixed showroom id, so it must not decide the showroom on its own.)
+   const asked = mongoose.isValidObjectId(showroomAsked) ? String(showroomAsked) : '';
+-  const staff = staffList.find((st) => String(st.showroomId) === asked) || staffList[0];
++  const staff = staffList.find((st) => String(st.showroomId) === asked) || staffList.find((st) => st.showroomId) || staffList[0];
++  if (!staff.showroomId) {
++    // signed up with "not in the list": no showroom yet, can still log in and book
++    return { staff, showroom: { _id: null, name: staff.notListedShowroomName || '' }, digits };
++  }
+   const showroom = await Showroom.findById(staff.showroomId).select('_id name').lean();
+-  if (!showroom) return { error: [404, "Your showroom was not found. Please contact RSA Kerala."] };
++  if (!showroom) return { error: [404, "Your service centre was not found. Please contact RSA Kerala."] };
+   return { staff, showroom, digits };
+ }
+ 
+@@ -739,7 +743,7 @@ function staffLoginReply(res, staff, showroom) {
+     staffId: staff._id,  // Explicitly include staffId
+     role: "ShowroomStaff",
+     name: `${staff.name}`,
+-    showroomId: showroom._id
++    showroomId: showroom._id || null
+   }, process.env.JWT_SECRET, { expiresIn: '24h' });
+ 
+   return res.status(200).json({
+@@ -747,8 +751,9 @@ function staffLoginReply(res, staff, showroom) {
+     staffId: staff._id.toString(),
+     role: "Staff",
+     name: staff.name,
+-    showroomId: String(showroom._id),
++    showroomId: showroom._id ? String(showroom._id) : '',
+     showroomName: showroom.name || '',
++    notListed: !showroom._id,
+     success: true,
+     message: "Successfully logged in"
+   });
+@@ -807,48 +812,78 @@ exports.staffVerifyOtp = async (req, res) => {
+ 
+ exports.showroomStaffSignup = async (req, res) => {
+   try {
+-    const { name, designation, showroomId } = req.body;
+-    const phoneNumber = String(req.body.phone || '').replace(/\D/g, '').slice(-10);
+-    const whatsappNumber = String(req.body.whatsappNumber || '').replace(/\D/g, '').slice(-10) || phoneNumber; // WhatsApp is required in the record
+-
+-    if (!name || !phoneNumber || !designation || !showroomId) {
+-      return res.status(400).json({ message: "All required fields must be provided." });
+-    }
+-    if (phoneNumber.length !== 10) {
+-      return res.status(400).json({ message: "Enter a valid 10-digit mobile number" });
+-    }
+-    if (!mongoose.isValidObjectId(showroomId) || !(await Showroom.exists({ _id: showroomId }))) {
+-      return res.status(400).json({ message: "Showroom not found. Please open the sign-up link your showroom shared." });
++    const name = String(req.body.name || '').trim();
++    const designation = String(req.body.designation || '').trim() || 'Staff';
++    const showroomId = String(req.body.showroomId || '').trim();
++    const notListed = req.body.notListed === true || req.body.notListed === 'true' || !showroomId;
++    const notListedShowroomName = String(req.body.notListedShowroomName || req.body.showroomName || '').trim();
++    const notListedPlace = String(req.body.place || req.body.notListedPlace || '').trim();
++    const phoneNumber = String(req.body.phone || req.body.phoneNumber || '').replace(/\D/g, '').slice(-10);
++    const whatsappNumber = String(req.body.whatsappNumber || '').replace(/\D/g, '').slice(-10) || phoneNumber;
++
++    if (!name) return res.status(400).json({ message: "Name is not filled." });
++    if (phoneNumber.length !== 10) return res.status(400).json({ message: "Enter a valid 10-digit mobile number." });
++
++    let linkedShowroom = null;
++    if (!notListed) {
++      if (!mongoose.isValidObjectId(showroomId) || !(linkedShowroom = await Showroom.findById(showroomId).select('_id name').lean())) {
++        return res.status(400).json({ message: "Selected showroom / service centre was not found. Pick it again from the list." });
++      }
++    } else if (notListedShowroomName.length < 2) {
++      return res.status(400).json({ message: "Service centre name is not filled." });
+     }
+ 
+-    // Check if user already exists at this showroom
+-    const existingUser = await ShowroomStaff.findOne({ phoneNumber: Number(phoneNumber), showroomId });
++    // Same number already signed up for the same place: ask them to sign in
++    const existingUser = await ShowroomStaff.findOne(
++      linkedShowroom
++        ? { phoneNumber: Number(phoneNumber), showroomId: linkedShowroom._id }
++        : { phoneNumber: Number(phoneNumber), showroomId: null }
++    ).lean();
+     if (existingUser) {
+-      return res.status(400).json({ message: "User already exists" });
++      return res.status(400).json({ message: "This number is already registered. Please sign in." });
+     }
+ 
+-    const newUser = new ShowroomStaff({
++    const newUser = await ShowroomStaff.create({
+       name,
+       phoneNumber,
+       whatsappNumber,
+       designation,
+-      showroomId
++      ...(linkedShowroom
++        ? { showroomId: linkedShowroom._id }
++        : { notListedShowroomName, notListedPlace }),
++      signupSource: req.body.fromLink ? 'link' : 'app',
+     });
+ 
+-    await newUser.save();
+-
+     return res.status(201).json({ message: "Signup successful", data: newUser });
+   } catch (error) {
+-    console.error("Error in showroom staff signup:", error);
+-
+-    // Handle specific errors
++    console.error("Error in service centre signup:", error);
+     if (error.name === "ValidationError") {
+-      return res.status(400).json({ message: error.message });
++      const first = Object.values(error.errors || {})[0];
++      return res.status(400).json({ message: first?.message || error.message });
+     }
+-
+     return res.status(500).json({ message: "Internal Server Error. Please try again later." });
+   }
+ }
++
++// GET /showroom/public-list — names and places for the sign-up screen (no login needed, no phone numbers)
++exports.publicShowroomList = async (req, res) => {
++  try {
++    const list = await Showroom.find({})
++      .select('name location district state')
++      .sort({ name: 1 })
++      .limit(3000)
++      .lean();
++    res.set('Cache-Control', 'public, max-age=600');
++    return res.status(200).json({
++      success: true,
++      data: list.map((s) => ({ _id: s._id, name: s.name, place: s.district || s.location || '', location: s.location || '' })),
++    });
++  } catch (error) {
++    console.error('publicShowroomList error:', error);
++    return res.status(500).json({ success: false, message: 'Could not load the list.' });
++  }
++};
++
+ // Add new staff member
+ exports.addStaffMember = async (req, res) => {
+   try {
+diff --git a/RSA with NODE JS/Middileware/accessPolicy.js b/RSA with NODE JS/Middileware/accessPolicy.js
+index 4408d55..05ae49d 100644
+--- a/RSA with NODE JS/Middileware/accessPolicy.js	
++++ b/RSA with NODE JS/Middileware/accessPolicy.js	
+@@ -59,7 +59,9 @@ const RULES = [
+     // rewards
+     [['POST'], /^\/reward\/?$/, { roles: ADMIN_SITE }],
+     [['PUT', 'DELETE'], new RegExp(`^/reward/${ID}/?$`), { roles: ADMIN_SITE }],
+-    [['PATCH'], /^\/reward\/(approve|reject)-redeem\/[^/]+\/?$/, { roles: ADMIN_SITE }],
++    [['PATCH'], /^\/reward\/(approve|reject|dispatch|deliver)-redeem\/[^/]+\/?$/, { roles: ADMIN_SITE }],
++    [['GET'], /^\/reward\/(pending-count|redeems)\/?$/, { roles: ADMIN_SITE }],
++    [['POST'], /^\/reward\/grant\/?$/, { roles: ['Admin'], strict: true }],   // + admin password check in the controller
+     [['PATCH'], /^\/reward\/showroom-redeem\/[^/]+\/?$/, { roles: ADMIN_SITE }],
+     [['PUT'], /^\/point(\/showroom)?\/?$/, { roles: ADMIN_SITE }],
+ 
+diff --git a/RSA with NODE JS/Model/booking.js b/RSA with NODE JS/Model/booking.js
+index deee5f0..3afe4f2 100644
+--- a/RSA with NODE JS/Model/booking.js	
++++ b/RSA with NODE JS/Model/booking.js	
+@@ -139,7 +139,8 @@ partialAmountStaff: { type: Number },
+     },
+       whatsappId: { 
+         type: String, 
+-        unique: true 
++        unique: true,
++        sparse: true   // only bookings that came from WhatsApp have one
+     },
+     upiVerified: { type: Boolean, default: false },
+     upiVerifiedAt: { type: Date },
+diff --git a/RSA with NODE JS/Model/redemption.js b/RSA with NODE JS/Model/redemption.js
+index 05c0200..764b683 100644
+--- a/RSA with NODE JS/Model/redemption.js	
++++ b/RSA with NODE JS/Model/redemption.js	
+@@ -26,9 +26,26 @@ const redemptionSchema = new mongoose.Schema({
+     address: {
+         type: mongoose.Schema.Types.ObjectId,
+         ref: 'Address',
+-    }
++    },
++    // Delivery workflow: pending -> approved -> dispatched -> delivered (or rejected, points returned)
++    status: {
++        type: String,
++        enum: ['pending', 'approved', 'dispatched', 'delivered', 'rejected'],
++        default: 'pending',
++    },
++    pointsUsed: { type: Number, default: 0 },
++    courierName: { type: String, trim: true },
++    trackingNumber: { type: String, trim: true },
++    adminNote: { type: String, trim: true },
++    approvedAt: { type: Date },
++    dispatchedAt: { type: Date },
++    deliveredAt: { type: Date },
++    rejectedAt: { type: Date },
+ }, { timestamps: true });
+ 
++redemptionSchema.index({ status: 1, createdAt: -1 });
++redemptionSchema.index({ user: 1, createdAt: -1 });
++
+ const Redemption = mongoose.model('Redemption', redemptionSchema);
+ 
+ module.exports = Redemption
+diff --git a/RSA with NODE JS/Model/rewardLedger.js b/RSA with NODE JS/Model/rewardLedger.js
+new file mode 100644
+index 0000000..03f02d5
+--- /dev/null
++++ b/RSA with NODE JS/Model/rewardLedger.js	
+@@ -0,0 +1,24 @@
++const mongoose = require('mongoose');
++
++// Every change to someone's reward points, so points in and out can always be checked.
++const rewardLedgerSchema = new mongoose.Schema({
++    userModel: { type: String, enum: ['Showroom', 'ShowroomStaff', 'Staff', 'Driver', 'Executive'], required: true },
++    user: { type: mongoose.Schema.Types.ObjectId, required: true },
++    points: { type: Number, required: true },          // + added, - used
++    kind: {
++        type: String,
++        enum: ['booking', 'visit', 'feedback', 'redeem', 'refund', 'admin', 'discount'],
++        required: true,
++    },
++    note: { type: String, trim: true, default: '' },
++    booking: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking' },
++    fileNumber: { type: String },
++    redemption: { type: mongoose.Schema.Types.ObjectId, ref: 'Redemption' },
++    by: { type: String },        // who did it (admin / staff id)
++    byName: { type: String },
++}, { timestamps: true });
++
++rewardLedgerSchema.index({ userModel: 1, user: 1, createdAt: -1 });
++rewardLedgerSchema.index({ kind: 1, createdAt: -1 });
++
++module.exports = mongoose.model('RewardLedger', rewardLedgerSchema);
+diff --git a/RSA with NODE JS/Model/showroomStaff.js b/RSA with NODE JS/Model/showroomStaff.js
+index 387cbeb..39d1584 100644
+--- a/RSA with NODE JS/Model/showroomStaff.js	
++++ b/RSA with NODE JS/Model/showroomStaff.js	
+@@ -3,8 +3,8 @@ const mongoose = require('mongoose');
+ const showroomStaffSchema = new mongoose.Schema({
+     designation: {
+         type: String,
+-        required: true,
+         trim: true,
++        default: 'Staff',
+     },
+     name: {
+         type: String,
+@@ -23,11 +23,17 @@ const showroomStaffSchema = new mongoose.Schema({
+         type: Number,
+         default: 0
+     },
++    // Empty when the person signed up with "my service centre is not in the list"
+     showroomId: {
+         type: mongoose.Schema.Types.ObjectId,
+         ref: 'Showroom',
+-        required: true,
+-    }
++    },
++    notListedShowroomName: { type: String, trim: true },  // the place they typed
++    notListedPlace: { type: String, trim: true },
++    signupSource: { type: String, enum: ['app', 'link', 'admin'], default: 'admin' },
+ }, { timestamps: true });
+ 
++showroomStaffSchema.index({ phoneNumber: 1 });
++showroomStaffSchema.index({ showroomId: 1 });
++
+ module.exports = mongoose.model('ShowroomStaff', showroomStaffSchema);
+diff --git a/RSA with NODE JS/routes/reports.js b/RSA with NODE JS/routes/reports.js
+index 5101441..6b8096d 100644
+--- a/RSA with NODE JS/routes/reports.js	
++++ b/RSA with NODE JS/routes/reports.js	
+@@ -11,5 +11,6 @@ router.get('/expenses', adminSite, reports.expenses);
+ router.get('/options', adminSite, reports.options);
+ router.get('/showrooms', adminSite, reports.showrooms);
+ router.get('/showroom-bookings', adminSite, reports.showroomBookings);
++router.get('/showroom-insights', adminSite, reports.showroomInsights);
+ 
+ module.exports = router;
+diff --git a/RSA with NODE JS/routes/reward.js b/RSA with NODE JS/routes/reward.js
+index d3e519f..ebc6265 100644
+--- a/RSA with NODE JS/routes/reward.js	
++++ b/RSA with NODE JS/routes/reward.js	
+@@ -12,6 +12,13 @@ router.post('/', jwt, upload.single('image', reward), controller.createReward)
+     .get('/redemtions', jwt, controller.getAllredemationsBaseUserType)
+     .get('/redemable-rewards', jwt, controller.getAllRedeemableRewards)
+     .get('/redeems', jwt, controller.getAllRedeems)
++    .post('/redeem-reward', jwt, controller.redeemReward)          // same as GET, address in the body
++    .get('/pending-count', jwt, controller.getPendingRedeemCount)   // dashboard alert
++    .get('/history', jwt, controller.getPointsHistory)              // points in / out
++    .get('/my-points', jwt, controller.getMyPoints)                 // app users: own points
++    .post('/grant', jwt, controller.grantPoints)                    // admin only, needs admin password
++    .patch('/dispatch-redeem/:id', jwt, controller.dispatchRedeemById)
++    .patch('/deliver-redeem/:id', jwt, controller.deliverRedeemById)
+     .patch('/showroom-redeem/:showroomId', jwt, controller.redeemShowroomPoint)
+     .get('/:id', jwt, controller.getRewardById)
+     .put('/:id', jwt, upload.single('image', reward), controller.updateReward)
+diff --git a/RSA with NODE JS/routes/showroom.js b/RSA with NODE JS/routes/showroom.js
+index f9cc2bb..6df7e39 100644
+--- a/RSA with NODE JS/routes/showroom.js	
++++ b/RSA with NODE JS/routes/showroom.js	
+@@ -24,6 +24,7 @@ router.post('/staff-signin/send-otp', controller.staffSendOtp);
+ router.post('/staff-signin/verify', controller.staffVerifyOtp);
+ router.post('/staff-signin',  controller.staffLogin);
+ router.post('/staff-signup',  controller.showroomStaffSignup);
++router.get('/public-list', controller.publicShowroomList);   // sign-up screen list (names only)
+ router.post('/add-staff',  controller.addStaffMember);
+ router.put('/update-staff/:staffId',  controller.updateStaffMember);
+ 
+diff --git a/RSA with NODE JS/services/rewardLedger.js b/RSA with NODE JS/services/rewardLedger.js
+new file mode 100644
+index 0000000..f748ee9
+--- /dev/null
++++ b/RSA with NODE JS/services/rewardLedger.js	
+@@ -0,0 +1,24 @@
++// Records reward point changes. Never throws: a failed history line must not undo or block
++// the points change itself.
++const RewardLedger = require('../Model/rewardLedger');
++
++async function recordPoints(entry) {
++    try {
++        const pts = Number(entry?.points);
++        if (!entry?.user || !entry?.userModel || !Number.isFinite(pts) || pts === 0) return null;
++        return await RewardLedger.create({ ...entry, points: pts });
++    } catch (e) {
++        console.error('reward ledger write failed:', e.message);
++        return null;
++    }
++}
++
++function actorOf(req) {
++    const u = req?.user || {};
++    return {
++        by: String(u.id || u._id || ''),
++        byName: u.name || u.user?.name || u.email || '',
++    };
++}
++
++module.exports = { recordPoints, actorOf };
+diff --git a/Showroom DashBoard/src/components/Layouts/Header.tsx b/Showroom DashBoard/src/components/Layouts/Header.tsx
+index 4fc7c14..69047a3 100644
+--- a/Showroom DashBoard/src/components/Layouts/Header.tsx	
++++ b/Showroom DashBoard/src/components/Layouts/Header.tsx	
+@@ -9,8 +9,8 @@ const NAV = [
+     { to: '/addbook', label: 'New booking', icon: CalendarPlus },
+     { to: '/showrm', label: 'Bookings', icon: ClipboardList },
+     { to: '/home', label: 'Completed', icon: CheckCircle2 },
+-    { to: '/staff', label: 'Staff', icon: Users },
+-    { to: '/showrm/qr', label: 'Staff QR', icon: QrCode },
++    { to: '/staff', label: 'Service centre', icon: Users },
++    { to: '/showrm/qr', label: 'Service centre QR', icon: QrCode },
+     { to: '/report', label: 'Cash report', icon: Wallet },
+     { to: '/statement', label: 'Monthly statement', icon: FileText },
+ ];
+diff --git a/Showroom DashBoard/src/pages/Index.tsx b/Showroom DashBoard/src/pages/Index.tsx
+index 6772e9a..2af5e90 100644
+--- a/Showroom DashBoard/src/pages/Index.tsx	
++++ b/Showroom DashBoard/src/pages/Index.tsx	
+@@ -94,8 +94,8 @@ const Index = () => {
+     const actions = [
+         { to: '/addbook', label: 'New booking', icon: CalendarPlus, primary: true },
+         { to: '/showrm', label: 'All bookings', icon: ClipboardList },
+-        { to: '/staff', label: 'Staff', icon: Users },
+-        { to: '/showrm/qr', label: 'Staff QR', icon: QrCode },
++        { to: '/staff', label: 'Service centre', icon: Users },
++        { to: '/showrm/qr', label: 'Service centre QR', icon: QrCode },
+         { to: '/report', label: 'Cash report', icon: Wallet },
+     ];
+ 
+diff --git a/Showroom DashBoard/src/pages/Staffs/Staff.tsx b/Showroom DashBoard/src/pages/Staffs/Staff.tsx
+index 1cf6fa1..1f61690 100644
+--- a/Showroom DashBoard/src/pages/Staffs/Staff.tsx	
++++ b/Showroom DashBoard/src/pages/Staffs/Staff.tsx	
+@@ -78,7 +78,7 @@ const StaffTable: React.FC = () => {
+     
+         Swal.fire({
+           icon: 'success',
+-          title: 'Staff member deleted',
++          title: 'Service centre user deleted',
+           toast: true,
+           position: 'top',
+           showConfirmButton: false,
+@@ -89,7 +89,7 @@ const StaffTable: React.FC = () => {
+         console.error('Error deleting staff member:', error);
+         Swal.fire({
+           icon: 'error',
+-          title: 'Failed to delete staff member',
++          title: 'Failed to delete service centre user',
+           toast: true,
+           position: 'top',
+           showConfirmButton: false,
+@@ -171,7 +171,7 @@ const StaffTable: React.FC = () => {
+     
+         Swal.fire({
+           icon: 'success',
+-          title: isEditMode ? 'Staff member updated' : 'Staff member added',
++          title: isEditMode ? 'Service centre user updated' : 'Service centre user added',
+           toast: true,
+           position: 'top',
+           showConfirmButton: false,
+@@ -240,11 +240,11 @@ const StaffTable: React.FC = () => {
+ 
+     return (
+         <div style={{ padding: 24 }}>
+-            <h2 className="text-2xl font-semibold text-gray-800 mb-6 text-center uppercase">Staff Members</h2>
++            <h2 className="text-2xl font-semibold text-gray-800 mb-6 text-center uppercase">Service Centre Users</h2>
+             <div className="flex-grow sm:w-auto w-full" style={{ marginBottom: '16px' }}>
+                 <Button onClick={handleOpen} variant="outline" color="success" style={{ display: 'flex', alignItems: 'center' }}>
+                     <MdOutlineBookmarkAdd style={{ marginRight: '8px' }} />
+-                    Add Staff
++                    Add Service Centre User
+                 </Button>
+             </div>
+             <DataTable fetching={isLoading} records={staff} columns={columns} withColumnBorders highlightOnHover striped minHeight={300} withBorder noRecordsText="No staff members found" />

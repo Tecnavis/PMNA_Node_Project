@@ -150,7 +150,10 @@ exports.verifyMonthlyVerification = asyncErrorHandler(async (req, res) => {
     try {
         const Points = require('../Model/points');
         const visitPts = Number((await Points.findOne().lean())?.executiveVisitPoint) || 0;
-        if (visitPts) await Executive.updateOne({ _id: executive._id }, { $inc: { rewardPoints: visitPts } });
+        if (visitPts) {
+            await Executive.updateOne({ _id: executive._id }, { $inc: { rewardPoints: visitPts } });
+            await require('../services/rewardLedger').recordPoints({ userModel: 'Executive', user: executive._id, points: visitPts, kind: 'visit', note: 'Monthly showroom visit' });
+        }
     } catch (e) {
         logger.warn({ error: e.message }, 'Visit points not given');
     }

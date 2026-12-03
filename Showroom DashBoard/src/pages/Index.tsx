@@ -94,8 +94,8 @@ const Index = () => {
     const actions = [
         { to: '/addbook', label: 'New booking', icon: CalendarPlus, primary: true },
         { to: '/showrm', label: 'All bookings', icon: ClipboardList },
-        { to: '/staff', label: 'Staff', icon: Users },
-        { to: '/showrm/qr', label: 'Staff QR', icon: QrCode },
+        { to: '/staff', label: 'Service centre', icon: Users },
+        { to: '/showrm/qr', label: 'Service centre QR', icon: QrCode },
         { to: '/report', label: 'Cash report', icon: Wallet },
     ];
 

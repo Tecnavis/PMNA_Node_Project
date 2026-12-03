@@ -139,7 +139,8 @@ partialAmountStaff: { type: Number },
     },
       whatsappId: { 
         type: String, 
-        unique: true 
+        unique: true,
+        sparse: true   // only bookings that came from WhatsApp have one
     },
     upiVerified: { type: Boolean, default: false },
     upiVerifiedAt: { type: Date },

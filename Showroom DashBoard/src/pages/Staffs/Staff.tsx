@@ -78,7 +78,7 @@ const StaffTable: React.FC = () => {
     
         Swal.fire({
           icon: 'success',
-          title: 'Staff member deleted',
+          title: 'Service centre user deleted',
           toast: true,
           position: 'top',
           showConfirmButton: false,
@@ -89,7 +89,7 @@ const StaffTable: React.FC = () => {
         console.error('Error deleting staff member:', error);
         Swal.fire({
           icon: 'error',
-          title: 'Failed to delete staff member',
+          title: 'Failed to delete service centre user',
           toast: true,
           position: 'top',
           showConfirmButton: false,
@@ -171,7 +171,7 @@ const StaffTable: React.FC = () => {
     
         Swal.fire({
           icon: 'success',
-          title: isEditMode ? 'Staff member updated' : 'Staff member added',
+          title: isEditMode ? 'Service centre user updated' : 'Service centre user added',
           toast: true,
           position: 'top',
           showConfirmButton: false,
@@ -240,11 +240,11 @@ const StaffTable: React.FC = () => {
 
     return (
         <div style={{ padding: 24 }}>
-            <h2 className="text-2xl font-semibold text-gray-800 mb-6 text-center uppercase">Staff Members</h2>
+            <h2 className="text-2xl font-semibold text-gray-800 mb-6 text-center uppercase">Service Centre Users</h2>
             <div className="flex-grow sm:w-auto w-full" style={{ marginBottom: '16px' }}>
                 <Button onClick={handleOpen} variant="outline" color="success" style={{ display: 'flex', alignItems: 'center' }}>
                     <MdOutlineBookmarkAdd style={{ marginRight: '8px' }} />
-                    Add Staff
+                    Add Service Centre User
                 </Button>
             </div>
             <DataTable fetching={isLoading} records={staff} columns={columns} withColumnBorders highlightOnHover striped minHeight={300} withBorder noRecordsText="No staff members found" />

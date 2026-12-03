@@ -19,7 +19,7 @@ import { useListControls, ListToolbar, Pager } from '../../components/ui/ListCon
 export const REWAR_CATEGORYS = {
   Staff: "Staff",
   Showroom: "Showroom",
-  ShowroomStaff: "Showroom Staff",
+  ShowroomStaff: "Service Centre",
   Driver: "Driver",
   Executive: "Marketing Executive",
 }
@@ -280,7 +280,7 @@ function RewardsItem() {
                   </li>
                   <li>
                     <button type="button" onClick={() => handleCategoryChange('ShowroomStaff')}>
-                      Showroom Staff
+                      Service Centre
                     </button>
                   </li>
                   <li>

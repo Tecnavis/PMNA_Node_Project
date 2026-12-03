@@ -8,6 +8,7 @@ import { GrNext, GrPrevious } from 'react-icons/gr';
 import { getImageUrl } from '../../utils/imageUrl';
 
 import { DebouncedSearch } from '../../components/ui/ListControls';
+import ShowroomInsights from './ShowroomInsights';
 interface ShowroomBookingStats {
   _id: string;
   name: string;
@@ -326,10 +327,12 @@ const ServiceCenterBookings = () => {
 
   return (
     <div>
+      {/* Advanced view: filters, top showrooms, service centre users, trend */}
+      <ShowroomInsights />
       <div className="panel mt-6">
         {/* Header with Search and Print Button */}
         <div className="flex md:items-center md:flex-row flex-col mb-5 gap-5">
-          <h5 className="font-semibold text-lg dark:text-white-light">Showroom Bookings Report</h5>
+          <h5 className="font-semibold text-lg dark:text-white-light">All showrooms — bookings and follow-up</h5>
           <div className="ltr:ml-auto rtl:mr-auto flex flex-wrap gap-4">
             <DebouncedSearch className="form-input w-auto" placeholder="Search showrooms…" value={searchTerm} onSearch={setSearchTerm} />
             

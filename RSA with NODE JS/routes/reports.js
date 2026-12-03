@@ -11,5 +11,6 @@ router.get('/expenses', adminSite, reports.expenses);
 router.get('/options', adminSite, reports.options);
 router.get('/showrooms', adminSite, reports.showrooms);
 router.get('/showroom-bookings', adminSite, reports.showroomBookings);
+router.get('/showroom-insights', adminSite, reports.showroomInsights);
 
 module.exports = router;

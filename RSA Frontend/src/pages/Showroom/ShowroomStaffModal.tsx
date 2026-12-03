@@ -98,7 +98,7 @@ const ShowroomStaffModal: React.FC<ShowroomStaffModalProps> = ({ modal, setModal
                                         </div>
                                     ))
                                 ) : (
-                                    <span>No staff found for this showroom.</span>
+                                    <span>No service centre users for this showroom yet.</span>
                                 )}
                             </div>
                         </Dialog.Panel>

@@ -26,8 +26,25 @@ const redemptionSchema = new mongoose.Schema({
     address: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'Address',
-    }
+    },
+    // Delivery workflow: pending -> approved -> dispatched -> delivered (or rejected, points returned)
+    status: {
+        type: String,
+        enum: ['pending', 'approved', 'dispatched', 'delivered', 'rejected'],
+        default: 'pending',
+    },
+    pointsUsed: { type: Number, default: 0 },
+    courierName: { type: String, trim: true },
+    trackingNumber: { type: String, trim: true },
+    adminNote: { type: String, trim: true },
+    approvedAt: { type: Date },
+    dispatchedAt: { type: Date },
+    deliveredAt: { type: Date },
+    rejectedAt: { type: Date },
 }, { timestamps: true });
+
+redemptionSchema.index({ status: 1, createdAt: -1 });
+redemptionSchema.index({ user: 1, createdAt: -1 });
 
 const Redemption = mongoose.model('Redemption', redemptionSchema);
 

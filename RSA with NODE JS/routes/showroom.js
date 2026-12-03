@@ -24,6 +24,7 @@ router.post('/staff-signin/send-otp', controller.staffSendOtp);
 router.post('/staff-signin/verify', controller.staffVerifyOtp);
 router.post('/staff-signin',  controller.staffLogin);
 router.post('/staff-signup',  controller.showroomStaffSignup);
+router.get('/public-list', controller.publicShowroomList);   // sign-up screen list (names only)
 router.post('/add-staff',  controller.addStaffMember);
 router.put('/update-staff/:staffId',  controller.updateStaffMember);
 

@@ -295,3 +295,130 @@ exports.showroomBookings = asyncErrorHandler(async (req, res) => {
 });
 
 exports._test = { bookingFilter, dateRange, flatten, summarise };
+
+// ---------------------------------------------------------------------------
+// GET /reports/showroom-insights?from=YYYY-MM-DD&to=YYYY-MM-DD&district=&source=all|showroom|service-centre|office&status=all|completed|open|cancelled
+// Advanced Showroom Bookings Report: totals, top showrooms, top service centre users, service types, daily trend.
+// ---------------------------------------------------------------------------
+exports.showroomInsights = async (req, res) => {
+    try {
+        const mongoose = require('mongoose');
+        const Booking = require('../Model/booking');
+        const Showroom = require('../Model/showroom');
+        const ShowroomStaff = require('../Model/showroomStaff');
+
+        const day = (v, end) => {
+            if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(String(v))) return null;
+            const d = new Date(`${v}T00:00:00+05:30`);
+            if (end) d.setDate(d.getDate() + 1);
+            return d;
+        };
+        const to = day(req.query.to, true) || new Date();
+        const from = day(req.query.from) || new Date(to.getTime() - 60 * 24 * 3600 * 1000);
+        if (from >= to) return res.status(400).json({ success: false, message: '"From" date must be before "To" date.' });
+
+        const match = { createdAt: { $gte: from, $lt: to }, showroom: { $ne: null } };
+
+        const source = String(req.query.source || 'all');
+        if (source === 'showroom') match.bookedByModel = 'Showroom';
+        else if (source === 'service-centre') match.bookedByModel = 'ShowroomStaff';
+        else if (source === 'office') match.bookedByModel = { $nin: ['Showroom', 'ShowroomStaff'] };
+
+        const status = String(req.query.status || 'all');
+        if (status === 'completed') match.status = 'Order Completed';
+        else if (status === 'cancelled') match.status = { $in: ['Cancelled', 'Rejected'] };
+        else if (status === 'open') match.status = { $nin: ['Order Completed', 'Cancelled', 'Rejected'] };
+
+        const district = String(req.query.district || '').trim();
+        let showroomFilter = null;
+        if (district) {
+            const ids = await Showroom.find({ district }).select('_id').lean();
+            showroomFilter = ids.map((s) => s._id);
+            match.showroom = { $in: showroomFilter };
+        }
+
+        const [summary, byShowroom, byStaff, byService, trend, totalShowrooms, districts] = await Promise.all([
+            Booking.aggregate([
+                { $match: match },
+                {
+                    $group: {
+                        _id: null,
+                        bookings: { $sum: 1 },
+                        completed: { $sum: { $cond: [{ $eq: ['$status', 'Order Completed'] }, 1, 0] } },
+                        cancelled: { $sum: { $cond: [{ $in: ['$status', ['Cancelled', 'Rejected']] }, 1, 0] } },
+                        amount: { $sum: { $ifNull: ['$totalAmount', 0] } },
+                        fromServiceCentre: { $sum: { $cond: [{ $eq: ['$bookedByModel', 'ShowroomStaff'] }, 1, 0] } },
+                        fromShowroom: { $sum: { $cond: [{ $eq: ['$bookedByModel', 'Showroom'] }, 1, 0] } },
+                        showrooms: { $addToSet: '$showroom' },
+                    },
+                },
+                { $project: { _id: 0, bookings: 1, completed: 1, cancelled: 1, amount: 1, fromServiceCentre: 1, fromShowroom: 1, activeShowrooms: { $size: '$showrooms' } } },
+            ]),
+            Booking.aggregate([
+                { $match: match },
+                {
+                    $group: {
+                        _id: '$showroom',
+                        bookings: { $sum: 1 },
+                        completed: { $sum: { $cond: [{ $eq: ['$status', 'Order Completed'] }, 1, 0] } },
+                        cancelled: { $sum: { $cond: [{ $in: ['$status', ['Cancelled', 'Rejected']] }, 1, 0] } },
+                        amount: { $sum: { $ifNull: ['$totalAmount', 0] } },
+                        fromServiceCentre: { $sum: { $cond: [{ $eq: ['$bookedByModel', 'ShowroomStaff'] }, 1, 0] } },
+                        last: { $max: '$createdAt' },
+                    },
+                },
+                { $sort: { bookings: -1 } },
+                { $limit: 200 },
+                { $lookup: { from: 'showrooms', localField: '_id', foreignField: '_id', as: 's' } },
+                { $unwind: { path: '$s', preserveNullAndEmptyArrays: true } },
+                { $project: { _id: 1, bookings: 1, completed: 1, cancelled: 1, amount: 1, fromServiceCentre: 1, last: 1, name: '$s.name', district: '$s.district', location: '$s.location', phone: '$s.phone', rewardPoints: '$s.rewardPoints' } },
+            ]),
+            Booking.aggregate([
+                { $match: { ...match, bookedByModel: 'ShowroomStaff' } },
+                { $group: { _id: { $ifNull: ['$showroomStaff', '$createdBy'] }, bookings: { $sum: 1 }, completed: { $sum: { $cond: [{ $eq: ['$status', 'Order Completed'] }, 1, 0] } }, last: { $max: '$createdAt' } } },
+                { $sort: { bookings: -1 } },
+                { $limit: 15 },
+            ]),
+            Booking.aggregate([
+                { $match: match },
+                { $group: { _id: '$serviceType', bookings: { $sum: 1 } } },
+                { $sort: { bookings: -1 } },
+                { $limit: 8 },
+                { $lookup: { from: 'servicetypes', localField: '_id', foreignField: '_id', as: 't' } },
+                { $project: { bookings: 1, name: { $ifNull: [{ $arrayElemAt: ['$t.serviceName', 0] }, 'Not set'] } } },
+            ]),
+            Booking.aggregate([
+                { $match: match },
+                { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kolkata' } }, bookings: { $sum: 1 } } },
+                { $sort: { _id: 1 } },
+            ]),
+            Showroom.countDocuments(district ? { district } : {}),
+            Showroom.distinct('district'),
+        ]);
+
+        // names for the top service centre users
+        const staffIds = byStaff.map((r) => r._id).filter((id) => mongoose.Types.ObjectId.isValid(String(id)));
+        const staff = await ShowroomStaff.find({ _id: { $in: staffIds } })
+            .select('name phoneNumber showroomId notListedShowroomName rewardPoints')
+            .populate('showroomId', 'name')
+            .lean();
+        const staffById = Object.fromEntries(staff.map((s) => [String(s._id), s]));
+
+        return res.json({
+            success: true,
+            range: { from, to },
+            summary: { bookings: 0, completed: 0, cancelled: 0, amount: 0, fromServiceCentre: 0, fromShowroom: 0, activeShowrooms: 0, ...(summary[0] || {}), totalShowrooms },
+            showrooms: byShowroom,
+            serviceCentreUsers: byStaff.map((r) => {
+                const s = staffById[String(r._id)] || {};
+                return { _id: r._id, bookings: r.bookings, completed: r.completed, last: r.last, name: s.name || 'Unknown', phone: s.phoneNumber || '', showroom: s.showroomId?.name || (s.notListedShowroomName ? `${s.notListedShowroomName} (not in list)` : ''), rewardPoints: s.rewardPoints || 0 };
+            }),
+            serviceTypes: byService,
+            trend: trend.map((t) => ({ day: t._id, bookings: t.bookings })),
+            districts: districts.filter(Boolean).sort(),
+        });
+    } catch (error) {
+        console.error('showroomInsights error:', error);
+        return res.status(500).json({ success: false, message: 'Could not build the report.' });
+    }
+};

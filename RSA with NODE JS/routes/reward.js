@@ -12,6 +12,13 @@ router.post('/', jwt, upload.single('image', reward), controller.createReward)
     .get('/redemtions', jwt, controller.getAllredemationsBaseUserType)
     .get('/redemable-rewards', jwt, controller.getAllRedeemableRewards)
     .get('/redeems', jwt, controller.getAllRedeems)
+    .post('/redeem-reward', jwt, controller.redeemReward)          // same as GET, address in the body
+    .get('/pending-count', jwt, controller.getPendingRedeemCount)   // dashboard alert
+    .get('/history', jwt, controller.getPointsHistory)              // points in / out
+    .get('/my-points', jwt, controller.getMyPoints)                 // app users: own points
+    .post('/grant', jwt, controller.grantPoints)                    // admin only, needs admin password
+    .patch('/dispatch-redeem/:id', jwt, controller.dispatchRedeemById)
+    .patch('/deliver-redeem/:id', jwt, controller.deliverRedeemById)
     .patch('/showroom-redeem/:showroomId', jwt, controller.redeemShowroomPoint)
     .get('/:id', jwt, controller.getRewardById)
     .put('/:id', jwt, upload.single('image', reward), controller.updateReward)

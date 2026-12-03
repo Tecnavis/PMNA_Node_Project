@@ -1,499 +1,351 @@
-import React, { useState, useEffect } from 'react';
-import { toast, ToastContainer } from 'react-toastify';
-import 'react-toastify/dist/ReactToastify.css';
-import { approveRedeem, getAllRedeems, rejectRedeem } from '../../services/rewardService';
-import { CLOUD_IMAGE } from '../../constants/status';
-import { IRedemption, IReward } from '../../interface/Rewards';
+// Reward redemptions: approve -> send by courier -> delivered (or reject, points returned).
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Swal from 'sweetalert2';
+import { axiosInstance, BASE_URL } from '../../config/axiosConfig';
 import { getImageUrl } from '../../utils/imageUrl';
+import { Pager, useListControls } from '../../components/ui/ListControls';
 
-import { useListControls, ListToolbar, Pager } from '../../components/ui/ListControls';
-type RedeemStatus = 'pending' | 'approved' | 'rejected';
-const statusOf = (r: IRedemption): RedeemStatus => (r.rejected ? 'rejected' : r.approval ? 'approved' : 'pending');
-const STATUS_STYLE: Record<RedeemStatus, string> = {
-    pending: 'bg-amber-100 text-amber-800',
-    approved: 'bg-green-100 text-green-800',
-    rejected: 'bg-gray-200 text-gray-700',
+type Status = 'pending' | 'approved' | 'dispatched' | 'delivered' | 'rejected';
+type Filter = Status | 'all';
+
+const STATUS: Record<Status, { label: string; tone: string; hint: string }> = {
+    pending: { label: 'New request', tone: 'bg-warning/15 text-warning', hint: 'Check and approve' },
+    approved: { label: 'Approved — to send', tone: 'bg-info/15 text-info', hint: 'Pack and courier' },
+    dispatched: { label: 'On the way', tone: 'bg-primary/15 text-primary', hint: 'Sent by courier' },
+    delivered: { label: 'Delivered', tone: 'bg-success/15 text-success', hint: 'Done' },
+    rejected: { label: 'Rejected — points returned', tone: 'bg-[#e5e7eb] text-[#4b5563]', hint: '' },
 };
-const STATUS_LABEL: Record<RedeemStatus, string> = { pending: 'Pending', approved: 'Approved', rejected: 'Rejected (points returned)' };
+const ORDER: Status[] = ['pending', 'approved', 'dispatched', 'delivered', 'rejected'];
+const WHO: Record<string, string> = { ShowroomStaff: 'Service centre', Driver: 'Driver', Executive: 'Marketing executive', Showroom: 'Showroom', Staff: 'Staff' };
 
-const Redeems = () => {
-    const [redemptions, setRedemptions] = useState<IRedemption[]>([]);
-    const [filterdRedemptions, setFilterdRedemptions] = useState<IRedemption[]>([]);
-    const lc = useListControls(filterdRedemptions, {
-        search: (r: any) => [typeof r.user === 'string' ? r.user : r.user?.name, typeof r.reward === 'string' ? r.reward : r.reward?.name, r.redeemByModel],
-        filters: [{ key: 'who', label: 'Redeemed by', get: (r: any) => r.redeemByModel }],
-        pageSize: 25,
-        storageKey: 'redeems',
-    });
-    const [selectedRedemption, setSelectedRedemption] = useState<IRedemption | null>(null);
-    const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
-    const [isApproving, setIsApproving] = useState<boolean>(false);
-    const [isRejecting, setIsRejecting] = useState<boolean>(false);
+const statusOf = (r: any): Status => r.status || (r.rejected ? 'rejected' : r.approval ? 'approved' : 'pending');
+const fmt = (d?: string) => (d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+const personName = (r: any) => (typeof r.user === 'object' && r.user ? r.user.name : '') || 'Deleted user';
+const personPhone = (r: any) => (typeof r.user === 'object' && r.user ? String(r.user.phoneNumber || r.user.phone || r.user.mobile || '') : '');
+const personPlace = (r: any) => {
+    const u = typeof r.user === 'object' ? r.user : null;
+    if (!u) return '';
+    if (u.showroomId?.name) return u.showroomId.name;
+    if (u.notListedShowroomName) return `${u.notListedShowroomName} (not in list)`;
+    return '';
+};
+const addressText = (a: any) =>
+    a ? [a.addressLine1, a.addressLine2, a.city, a.state, a.pinCode].filter(Boolean).join(', ') : '';
 
-    const fetchRedemptions = async () => {
-        const response = await getAllRedeems();
-        setRedemptions(response || []);
-        setFilterdRedemptions(response || []);
-    };
-    useEffect(() => {
+const errMsg = (e: any, fallback: string) => e?.response?.data?.message || fallback;
 
-        fetchRedemptions();
+export default function Redeems() {
+    const [rows, setRows] = useState<any[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
+    const [filter, setFilter] = useState<Filter>('pending');
+    const [who, setWho] = useState('');
+    const [open, setOpen] = useState<any | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [courier, setCourier] = useState({ courierName: '', trackingNumber: '' });
+
+    const load = useCallback(async () => {
+        setLoading(true);
+        setError('');
+        try {
+            const r = await axiosInstance.get(`${BASE_URL}/reward/redeems`, { timeout: 30000 });
+            const list = Array.isArray(r.data?.data) ? r.data.data : [];
+            setRows(list);
+            setOpen((o: any) => (o ? list.find((x: any) => x._id === o._id) || null : null));
+        } catch (e) {
+            setError(errMsg(e, 'Could not load redemptions.'));
+        } finally {
+            setLoading(false);
+        }
     }, []);
+    useEffect(() => { load(); }, [load]);
 
-    const handleApprove = async (id: string) => {
-        setIsApproving(true);
+    const counts = useMemo(() => {
+        const c: Record<string, number> = { all: rows.length };
+        ORDER.forEach((s) => (c[s] = 0));
+        rows.forEach((r) => (c[statusOf(r)] += 1));
+        return c;
+    }, [rows]);
+
+    const filtered = useMemo(
+        () => rows.filter((r) => (filter === 'all' || statusOf(r) === filter) && (!who || r.redeemByModel === who)),
+        [rows, filter, who]
+    );
+    const lc = useListControls(filtered, {
+        search: (r: any) => [personName(r), personPhone(r), personPlace(r), r.reward?.name, r.address?.city, r.address?.pinCode, r.trackingNumber],
+        pageSize: 20,
+        storageKey: 'redeems-v2',
+    });
+
+    const act = async (path: string, body: any, okText: string) => {
+        if (!open) return;
+        setBusy(true);
         try {
-            const data = await approveRedeem(id);
-            if (data) {
-                toast.success('Redemption approved successfully!', {
-                    position: "top-right",
-                    autoClose: 3000,
-                    hideProgressBar: false,
-                    closeOnClick: true,
-                    pauseOnHover: true,
-                    draggable: true,
-                    progress: undefined,
-                    theme: "light",
-                });
-                setSelectedRedemption(null);
-                fetchRedemptions()
-                // You might want to refresh the redemption list here
-            }
-        } catch (error) {
-            toast.error('Failed to approve redemption. Please try again.', {
-                position: "top-right",
-                autoClose: 5000,
-                hideProgressBar: false,
-                closeOnClick: true,
-                pauseOnHover: true,
-                draggable: true,
-                progress: undefined,
-                theme: "light",
-            });
+            await axiosInstance.patch(`${BASE_URL}/reward/${path}/${open._id}`, body);
+            Swal.fire({ icon: 'success', title: okText, timer: 1600, showConfirmButton: false });
+            await load();
+        } catch (e) {
+            Swal.fire({ icon: 'error', title: 'Not saved', text: errMsg(e, 'Please try again.') });
         } finally {
-            setIsApproving(false);
+            setBusy(false);
         }
     };
 
-    const handleReject = async (id: string) => {
-        if (!window.confirm('Reject this redemption? The points will be returned to the user and the item goes back to stock.')) return;
-        setIsRejecting(true);
-        try {
-            const data = await rejectRedeem(id);
-            if (data) {
-                toast.success('Redemption rejected successfully!', {
-                    position: "top-right",
-                    autoClose: 3000,
-                    hideProgressBar: false,
-                    closeOnClick: true,
-                    pauseOnHover: true,
-                    draggable: true,
-                    progress: undefined,
-                    theme: "light",
-                });
-                setSelectedRedemption(null);
-                fetchRedemptions()
-            }
-        } catch (error) {
-            toast.error('Failed to reject redemption. Please try again.', {
-                position: "top-right",
-                autoClose: 5000,
-                hideProgressBar: false,
-                closeOnClick: true,
-                pauseOnHover: true,
-                draggable: true,
-                progress: undefined,
-                theme: "light",
-            });
-        } finally {
-            setIsRejecting(false);
-        }
+    const reject = async () => {
+        const res = await Swal.fire({
+            title: 'Reject this redemption?',
+            text: `${open?.pointsUsed || open?.reward?.pointsRequired || 0} points go back to ${personName(open)} and the item goes back to stock.`,
+            input: 'text',
+            inputPlaceholder: 'Reason (shown in their points history)',
+            showCancelButton: true,
+            confirmButtonText: 'Reject',
+            confirmButtonColor: '#e7515a',
+        });
+        if (res.isConfirmed) await act('reject-redeem', { adminNote: res.value || '' }, 'Rejected — points returned');
     };
 
-    useEffect(() => {
-        setFilterdRedemptions((redemptions || []).filter((item) => filter === 'all' || statusOf(item) === filter));
-    }, [filter, redemptions])
+    const dispatch = async () => {
+        if (!courier.courierName.trim()) {
+            Swal.fire({ icon: 'warning', title: 'Courier name is not filled' });
+            return;
+        }
+        await act('dispatch-redeem', courier, 'Marked as sent');
+        setCourier({ courierName: '', trackingNumber: '' });
+    };
+
+    const printLabel = (r: any) => {
+        const a = r.address;
+        if (!a) return;
+        const w = window.open('', '', 'width=480,height=640');
+        if (!w) return;
+        const e = (v: any) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+        w.document.write(`<!doctype html><html><head><title>Courier label</title><style>
+            body{font-family:Arial,sans-serif;margin:24px}.box{border:2px solid #111;border-radius:8px;padding:18px;max-width:380px}
+            h2{margin:0 0 6px;font-size:13px;letter-spacing:.08em;color:#666}.to{font-size:20px;font-weight:bold;margin:4px 0}
+            p{margin:2px 0;font-size:15px}.from{margin-top:18px;border-top:1px dashed #999;padding-top:10px;font-size:12px;color:#444}
+        </style></head><body><div class="box">
+            <h2>DELIVER TO</h2><div class="to">${e(a.fullName)}</div>
+            <p>${e(a.addressLine1)}</p>${a.addressLine2 ? `<p>${e(a.addressLine2)}</p>` : ''}
+            <p>${e(a.city)}, ${e(a.state)} — <b>${e(a.pinCode)}</b></p>
+            <p>Phone: <b>${e(a.phone)}</b>${a.whatsappNumber && a.whatsappNumber !== a.phone ? ` · WhatsApp ${e(a.whatsappNumber)}` : ''}</p>
+            <p style="margin-top:8px">Item: ${e(r.reward?.name)}</p>
+            <div class="from">FROM: RSA Kerala (PMNA Cranes), Perinthalmanna</div>
+        </div></body></html>`);
+        w.document.close();
+        w.focus();
+        setTimeout(() => w.print(), 250);
+    };
+
+    const tabs: Filter[] = ['pending', 'approved', 'dispatched', 'delivered', 'rejected', 'all'];
 
     return (
-        <div className="min-h-screen bg-gray-50">
-            <ToastContainer position="top-right" autoClose={3000} />
-
-            {/* Header */}
-            <header className="bg-white shadow">
-                <div className="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
-                    <h1 className="text-3xl font-bold text-gray-900">Redemptions</h1>
+        <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 className="text-xl font-semibold dark:text-white-light">Reward redemptions</h2>
+                    <p className="text-sm text-white-dark">Approve requests, courier the item to the address given, then mark it delivered.</p>
                 </div>
-            </header>
+                <button type="button" className="btn btn-outline-primary btn-sm" onClick={load} disabled={loading}>
+                    {loading ? 'Loading…' : 'Refresh'}
+                </button>
+            </div>
 
-            {/* Main Content */}
-            <main className="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
-                {/* Filters and Search */}
-                <div className="px-4 py-4 bg-white shadow rounded-lg mb-6">
-                    <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-                        <div className="flex space-x-2">
-                            <button
-                                onClick={() => setFilter('all')}
-                                className={`px-4 py-2 rounded-md ${filter === 'all' ? 'bg-red-600 text-white' : 'bg-white text-gray-700 border'}`}
-                            >
-                                All
-                            </button>
-                            <button
-                                onClick={() => setFilter('pending')}
-                                className={`px-4 py-2 rounded-md ${filter === 'pending' ? 'bg-red-600 text-white' : 'bg-white text-gray-700 border'}`}
-                            >
-                                Pending
-                            </button>
-                            <button
-                                onClick={() => setFilter('approved')}
-                                className={`px-4 py-2 rounded-md ${filter === 'approved' ? 'bg-red-600 text-white' : 'bg-white text-gray-700 border'}`}
-                            >
-                                Approved
-                            </button>
-                            <button
-                                onClick={() => setFilter('rejected')}
-                                className={`px-4 py-2 rounded-md ${filter === 'rejected' ? 'bg-red-600 text-white' : 'bg-white text-gray-700 border'}`}
-                            >
-                                Rejected
-                            </button>
-                        </div>
-                        <p className="text-sm text-gray-500">
-                            {redemptions.filter((r) => statusOf(r) === 'pending').length} waiting for approval
-                        </p>
-                    </div>
+            {/* status cards double as filters */}
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+                {tabs.map((t) => (
+                    <button
+                        key={t}
+                        type="button"
+                        onClick={() => setFilter(t)}
+                        aria-pressed={filter === t}
+                        className={`panel !p-3 text-left transition ${filter === t ? 'ring-2 ring-primary' : 'hover:ring-1 hover:ring-primary/40'}`}
+                    >
+                        <div className="text-xs text-white-dark">{t === 'all' ? 'All' : STATUS[t].label}</div>
+                        <div className={`text-2xl font-bold ${t === 'pending' && counts.pending ? 'text-warning' : ''}`}>{counts[t] ?? 0}</div>
+                        {t !== 'all' && STATUS[t].hint && <div className="text-[11px] text-white-dark">{STATUS[t].hint}</div>}
+                    </button>
+                ))}
+            </div>
+
+            <div className="panel">
+                <div className="mb-4 flex flex-wrap items-center gap-2">
+                    <input
+                        className="form-input w-full sm:w-72"
+                        placeholder="Search name, phone, reward, city, PIN, tracking…"
+                        value={lc.query}
+                        onChange={(e) => lc.setQuery(e.target.value)}
+                    />
+                    <select className="form-select w-auto" value={who} onChange={(e) => setWho(e.target.value)}>
+                        <option value="">Everyone</option>
+                        {Object.entries(WHO).map(([k, v]) => (
+                            <option key={k} value={k}>{v}</option>
+                        ))}
+                    </select>
                 </div>
 
-                {/* Redemptions List */}
-                <ListToolbar lc={lc} placeholder="Search name or reward…" />
-                <div className="bg-white shadow overflow-hidden sm:rounded-lg">
-                    <ul className="divide-y divide-gray-200">
-                        {lc.pageRows.length > 0 ? (
-                            lc.pageRows.map((redemption) => {
-                                const reward: IReward = typeof redemption.reward === 'string'
-                                    ? JSON.parse(redemption.reward) as IReward
-                                    : redemption.reward as IReward;
-                                return (
-                                    <li key={redemption._id} className="hover:bg-gray-50">
-                                        <div
-                                            className="px-4 py-4 sm:px-6 cursor-pointer"
-                                            onClick={() => setSelectedRedemption(redemption)}
-                                        >
-                                            <div className="flex items-center justify-between">
-                                                <div className="flex items-center">
-                                                    {reward.image && (
-                                                        <img
-                                                            className="h-16 w-16 rounded-md object-cover mr-4"
-                                                            src={getImageUrl(reward.image)}
-                                                            alt={reward.name}
-                                                        />
+                {error && <p className="mb-3 text-danger">{error} <button type="button" className="underline" onClick={load}>Try again</button></p>}
+
+                <div className="table-responsive">
+                    <table className="table-hover">
+                        <thead>
+                            <tr>
+                                <th>Reward</th>
+                                <th>Redeemed by</th>
+                                <th>Courier address</th>
+                                <th>Requested</th>
+                                <th>Status</th>
+                                <th />
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {loading && rows.length === 0 ? (
+                                <tr><td colSpan={6} className="py-8 text-center text-white-dark">Loading…</td></tr>
+                            ) : lc.pageRows.length === 0 ? (
+                                <tr><td colSpan={6} className="py-8 text-center text-white-dark">Nothing here</td></tr>
+                            ) : (
+                                lc.pageRows.map((r: any) => {
+                                    const st = statusOf(r);
+                                    return (
+                                        <tr key={r._id} className="cursor-pointer" onClick={() => setOpen(r)}>
+                                            <td>
+                                                <div className="flex items-center gap-3">
+                                                    {r.reward?.image ? (
+                                                        <img src={getImageUrl(r.reward.image)} alt="" className="h-11 w-11 rounded-md object-cover" />
+                                                    ) : (
+                                                        <div className="h-11 w-11 rounded-md bg-[#f1f2f6] dark:bg-[#1b2e4b]" />
                                                     )}
                                                     <div>
-                                                        <h3 className="text-lg font-medium text-gray-900">
-                                                            {reward?.name || 'Unknown Reward'}
-                                                        </h3>
-                                                        <p className="text-sm text-gray-500">
-                                                            Redeemed by: {typeof redemption.user === 'string' ? redemption.user : redemption.user?.name || 'Deleted user'} ({redemption?.redeemByModel === 'Executive' ? 'Marketing Executive' : redemption?.redeemByModel})
-                                                        </p>
-                                                        <p className="text-sm text-gray-500">
-                                                            {redemption?.address
-                                                                ? `${redemption.address.fullName || ''} - ${redemption.address.city || ''}, ${redemption.address.state || ''}`
-                                                                : 'No delivery address — call to arrange'}
-                                                        </p>
+                                                        <div className="font-semibold">{r.reward?.name || 'Deleted reward'}</div>
+                                                        <div className="text-xs text-white-dark">{(r.pointsUsed || r.reward?.pointsRequired || 0).toLocaleString('en-IN')} points</div>
                                                     </div>
                                                 </div>
-                                                <div className="flex items-center">
-                                                    <span className={`px-2 py-1 text-xs font-semibold rounded-full ${STATUS_STYLE[statusOf(redemption)]}`}>
-                                                        {STATUS_LABEL[statusOf(redemption)]}
-                                                    </span>
-                                                    <span className="ml-4 text-sm text-gray-500">
-                                                        {new Date(redemption.createdAt || '').toLocaleDateString()}
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </li>
-                                );
-                            })
-                        ) : (
-                            <li className="px-4 py-6 text-center text-gray-500">
-                                No redemptions found matching your criteria.
-                            </li>
-                        )}
-                    </ul>
+                                            </td>
+                                            <td>
+                                                <div className="font-medium">{personName(r)}</div>
+                                                <div className="text-xs text-white-dark">{[WHO[r.redeemByModel] || r.redeemByModel, personPlace(r), personPhone(r)].filter(Boolean).join(' · ')}</div>
+                                            </td>
+                                            <td className="max-w-[260px]">
+                                                {r.address ? (
+                                                    <span className="text-xs">{r.address.fullName} — {r.address.city}, {r.address.pinCode}</span>
+                                                ) : (
+                                                    <span className="rounded bg-danger/10 px-2 py-0.5 text-xs font-semibold text-danger">Address missing — call them</span>
+                                                )}
+                                            </td>
+                                            <td className="whitespace-nowrap text-xs">{fmt(r.createdAt)}</td>
+                                            <td>
+                                                <span className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS[st].tone}`}>{STATUS[st].label}</span>
+                                                {st === 'dispatched' && r.trackingNumber && <div className="mt-1 text-[11px] text-white-dark">{r.courierName} · {r.trackingNumber}</div>}
+                                            </td>
+                                            <td className="text-right">
+                                                <button type="button" className="btn btn-sm btn-outline-primary" onClick={(e) => { e.stopPropagation(); setOpen(r); }}>Open</button>
+                                            </td>
+                                        </tr>
+                                    );
+                                })
+                            )}
+                        </tbody>
+                    </table>
                 </div>
                 <Pager {...lc.pager} />
-            </main>
+            </div>
 
-            {selectedRedemption && (
-                <div className="fixed inset-0 bg-black/30 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn">
-                    <div className="bg-white rounded-xl shadow-2xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col">
-                        {/* Modal Header */}
-                        <div className="px-6 py-4 border-b border-gray-100 flex justify-between items-center bg-gradient-to-r from-red-50 to-white">
-                            <div>
-                                <h3 className="text-2xl font-bold text-gray-900">Redemption Details</h3>
-                                <div className="flex items-center mt-1">
-                                    {/* <span className={`px-2.5 py-1 text-xs font-medium rounded-full ${selectedRedemption.approval === 'approved' ? 'bg-green-100 text-green-800' : selectedRedemption.approval === 'rejected' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'}`}>
-                                        {selectedRedemption.approval}
-                                    </span> */}
-                                    <span className="ml-3 text-sm text-gray-500">
-                                        {new Date(selectedRedemption.createdAt || '').toLocaleDateString('en-US', {
-                                            year: 'numeric',
-                                            month: 'short',
-                                            day: 'numeric',
-                                            hour: '2-digit',
-                                            minute: '2-digit'
-                                        })}
-                                    </span>
+            {open && (() => {
+                const st = statusOf(open);
+                const a = open.address;
+                const steps: { label: string; at?: string; done: boolean; extra?: string }[] = [
+                    { label: 'Requested', at: open.createdAt, done: true },
+                    { label: 'Approved', at: open.approvedAt, done: ['approved', 'dispatched', 'delivered'].includes(st) },
+                    { label: 'Sent by courier', at: open.dispatchedAt, done: ['dispatched', 'delivered'].includes(st), extra: open.courierName ? `${open.courierName}${open.trackingNumber ? ` · ${open.trackingNumber}` : ''}` : '' },
+                    { label: 'Delivered', at: open.deliveredAt, done: st === 'delivered' },
+                ];
+                return (
+                    <div className="fixed inset-0 z-[999] flex justify-end bg-black/40" onMouseDown={() => setOpen(null)}>
+                        <aside className="h-full w-full max-w-xl overflow-y-auto bg-white p-6 shadow-2xl dark:bg-[#0e1726]" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Redemption">
+                            <div className="mb-4 flex items-start justify-between gap-3">
+                                <div>
+                                    <h3 className="text-lg font-semibold">{open.reward?.name || 'Deleted reward'}</h3>
+                                    <span className={`mt-1 inline-block rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS[st].tone}`}>{STATUS[st].label}</span>
                                 </div>
+                                <button type="button" aria-label="Close" className="text-2xl leading-none text-white-dark hover:text-danger" onClick={() => setOpen(null)}>×</button>
                             </div>
-                            <button
-                                onClick={() => setSelectedRedemption(null)}
-                                className="p-2 rounded-full hover:bg-gray-100 transition-colors"
-                            >
-                                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                </svg>
-                            </button>
-                        </div>
 
-                        {/* Modal Content */}
-                        <div className="flex-1 overflow-y-auto p-6">
-                            {/* Reward Section */}
-                            <div className="bg-gray-50 rounded-lg p-5 mb-6">
-                                <div className="flex flex-col md:flex-row gap-6">
-                                    {typeof selectedRedemption.reward !== 'string' && selectedRedemption.reward.image && (
-                                        <div className="relative h-40 w-40 flex-shrink-0">
-                                            <img
-                                                className="h-full w-full rounded-lg object-cover border border-gray-200"
-                                                src={getImageUrl(selectedRedemption.reward.image)}
-                                                alt={selectedRedemption.reward.name}
-                                            />
-                                            <div className="absolute -top-2 -right-2 bg-red-600 text-white text-xs font-bold px-2 py-1 rounded-full">
-                                                {typeof selectedRedemption.reward !== 'string' ? selectedRedemption.reward.pointsRequired : 'N/A'} pts
-                                            </div>
-                                        </div>
-                                    )}
-                                    <div className="flex-1">
-                                        <div className="flex justify-between items-start">
-                                            <h4 className="text-xl font-bold text-gray-900 mb-2">
-                                                {typeof selectedRedemption.reward !== 'string' ? selectedRedemption.reward.name : 'Unknown Reward'}
-                                            </h4>
-                                            <span className="bg-red-100 text-red-800 text-xs font-medium px-2.5 py-0.5 rounded">
-                                                {selectedRedemption.redeemByModel}
-                                            </span>
-                                        </div>
-                                        <p className="text-gray-600 mb-4">
-                                            {typeof selectedRedemption.reward !== 'string' ? selectedRedemption.reward.description : 'No description available'}
-                                        </p>
-
-                                        <div className="grid grid-cols-2 gap-4">
-                                            <div>
-                                                <p className="text-sm font-medium text-gray-500">Price Value</p>
-                                                <p className="font-semibold">
-                                                    ${typeof selectedRedemption.reward !== 'string' ? selectedRedemption.reward.price.toFixed(2) : 'N/A'}
-                                                </p>
-                                            </div>
-                                            <div>
-                                                <p className="text-sm font-medium text-gray-500">Stock Available</p>
-                                                <p className="font-semibold">
-                                                    {typeof selectedRedemption.reward !== 'string' ? selectedRedemption.reward.stock : 'N/A'}
-                                                </p>
-                                            </div>
-                                        </div>
-                                    </div>
+                            <div className="mb-5 flex gap-4 rounded-lg bg-[#f5f6fa] p-4 dark:bg-[#1b2e4b]">
+                                {open.reward?.image && <img src={getImageUrl(open.reward.image)} alt="" className="h-20 w-20 rounded-lg object-cover" />}
+                                <div className="text-sm">
+                                    <div><b>{(open.pointsUsed || open.reward?.pointsRequired || 0).toLocaleString('en-IN')}</b> points used</div>
+                                    {open.reward?.price ? <div className="text-white-dark">Value ₹{Number(open.reward.price).toLocaleString('en-IN')}</div> : null}
+                                    {typeof open.reward?.stock === 'number' && <div className="text-white-dark">{open.reward.stock} left in stock</div>}
                                 </div>
                             </div>
 
-                            {/* User & Shipping Info - Two Column Layout */}
-                            <div className="grid grid-cols-1 lg:grid-cols-1 gap-6">
-                                {/* User Information Card */}
-                                <div className="border border-gray-200 rounded-lg p-5">
-                                    <div className="flex items-center justify-between mb-4">
-                                        <h5 className="text-lg font-semibold text-gray-900">Address</h5>
-                                        <span className={`px-2.5 py-0.5 text-xs font-medium rounded-full ${selectedRedemption.address.addressType === 'Home' ? 'bg-blue-100 text-blue-800' :
-                                                selectedRedemption.address.addressType === 'Work' ? 'bg-purple-100 text-purple-800' :
-                                                    'bg-gray-100 text-gray-800'
-                                                }`}>
-                                                {selectedRedemption.address.addressType}
-                                            </span>
-                                    </div>
-                                    {/* Shipping Address Card */}
-                                    <div className="border-gray-200 rounded-lg p-5 bg-white shadow-sm">
-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                            {/* Contact Information */}
-                                            <div className="space-y-3">
-                                                <h6 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Contact</h6>
-                                                <div className="space-y-2">
-                                                    <div>
-                                                        <p className="text-xs font-medium text-gray-500">Full Name</p>
-                                                        <p className="font-medium text-gray-900 truncate" title={selectedRedemption.address.fullName}>
-                                                            {selectedRedemption.address.fullName}
-                                                        </p>
-                                                    </div>
-                                                    <div>
-                                                        <p className="text-xs font-medium text-gray-500">Phone</p>
-                                                        <p className="font-medium text-gray-900">{selectedRedemption.address.phone}</p>
-                                                    </div>
-                                                    <div>
-                                                        <p className="text-xs font-medium text-gray-500">WhatsApp</p>
-                                                        <p className="font-medium text-gray-900">{selectedRedemption.address.whatsappNumber}</p>
-                                                    </div>
-                                                    <div>
-                                                        <p className="text-xs font-medium text-gray-500">Email</p>
-                                                        <a
-                                                            href={`mailto:${selectedRedemption.address.email}`}
-                                                            className="font-medium text-red-600 hover:underline truncate block"
-                                                            title={selectedRedemption.address.email}
-                                                        >
-                                                            {selectedRedemption.address.email}
-                                                        </a>
-                                                    </div>
-                                                </div>
-                                            </div>
+                            <h4 className="mb-2 text-sm font-semibold uppercase tracking-wide text-white-dark">Redeemed by</h4>
+                            <div className="mb-5 text-sm">
+                                <div className="font-semibold">{personName(open)}</div>
+                                <div className="text-white-dark">{[WHO[open.redeemByModel] || open.redeemByModel, personPlace(open)].filter(Boolean).join(' · ')}</div>
+                                {personPhone(open) && <a className="text-primary" href={`tel:${personPhone(open)}`}>{personPhone(open)}</a>}
+                            </div>
 
-                                            {/* Address Information */}
-                                            <div className="space-y-3">
-                                                <h6 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Location</h6>
-                                                <div className="space-y-2">
-                                                    <div>
-                                                        <p className="text-xs font-medium text-gray-500">Address Line 1</p>
-                                                        <p
-                                                            className="font-medium text-gray-900 break-words truncate-multiline"
-                                                            title={selectedRedemption.address.addressLine1}
-                                                            style={{
-                                                                display: '-webkit-box',
-                                                                WebkitLineClamp: 2,
-                                                                WebkitBoxOrient: 'vertical',
-                                                                overflow: 'hidden',
-                                                                maxWidth: '100%'
-                                                            }}
-                                                        >
-                                                            {selectedRedemption.address.addressLine1}
-                                                        </p>
-                                                    </div>
-                                                    {selectedRedemption.address.addressLine2 && (
-                                                        <div>
-                                                            <p className="text-xs font-medium text-gray-500">Address Line 2</p>
-                                                            <p
-                                                                className="font-medium text-gray-900 break-words truncate-multiline"
-                                                                title={selectedRedemption.address.addressLine2}
-                                                                style={{
-                                                                    display: '-webkit-box',
-                                                                    WebkitLineClamp: 2,
-                                                                    WebkitBoxOrient: 'vertical',
-                                                                    overflow: 'hidden',
-                                                                    maxWidth: '100%'
-                                                                }}
-                                                            >
-                                                                {selectedRedemption.address.addressLine2}
-                                                            </p>
-                                                        </div>
-                                                    )}
-                                                    <div className="grid grid-cols-2 gap-2">
-                                                        <div>
-                                                            <p className="text-xs font-medium text-gray-500">City</p>
-                                                            <p className="font-medium text-gray-900 truncate" title={selectedRedemption.address.city}>
-                                                                {selectedRedemption.address.city}
-                                                            </p>
-                                                        </div>
-                                                        <div>
-                                                            <p className="text-xs font-medium text-gray-500">State</p>
-                                                            <p className="font-medium text-gray-900 truncate" title={selectedRedemption.address.state}>
-                                                                {selectedRedemption.address.state}
-                                                            </p>
-                                                        </div>
-                                                        <div>
-                                                            <p className="text-xs font-medium text-gray-500">Pin Code</p>
-                                                            <p className="font-medium text-gray-900">{selectedRedemption.address.pinCode}</p>
-                                                        </div>
-                                                        <div>
-                                                            <p className="text-xs font-medium text-gray-500">Country</p>
-                                                            <p className="font-medium text-gray-900 truncate" title={selectedRedemption.address.country}>
-                                                                {selectedRedemption.address.country}
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
+                            <h4 className="mb-2 text-sm font-semibold uppercase tracking-wide text-white-dark">Courier address</h4>
+                            {a ? (
+                                <div className="mb-5 rounded-lg border border-[#e0e6ed] p-4 text-sm dark:border-[#1b2e4b]">
+                                    <div className="font-semibold">{a.fullName}</div>
+                                    <div>{addressText(a)}</div>
+                                    <div className="mt-1">Phone <a className="text-primary" href={`tel:${a.phone}`}>{a.phone}</a>{a.whatsappNumber && a.whatsappNumber !== a.phone ? <> · WhatsApp {a.whatsappNumber}</> : null}</div>
+                                    <div className="mt-3 flex gap-2">
+                                        <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => { navigator.clipboard?.writeText(`${a.fullName}\n${addressText(a)}\nPhone: ${a.phone}`); Swal.fire({ icon: 'success', title: 'Address copied', timer: 1000, showConfirmButton: false }); }}>Copy address</button>
+                                        <button type="button" className="btn btn-sm btn-outline-dark" onClick={() => printLabel(open)}>Print courier label</button>
                                     </div>
                                 </div>
-                            </div>
-                        </div>
+                            ) : (
+                                <div className="mb-5 rounded-lg bg-danger/10 p-4 text-sm text-danger">
+                                    No address was given (older app). Call {personName(open)}{personPhone(open) ? ` on ${personPhone(open)}` : ''} to get the courier address.
+                                </div>
+                            )}
 
-                        {/* Modal Footer */}
-                        <div className="px-6 py-4 border-t border-gray-100 bg-gray-50 flex justify-between items-center">
-                            <div className="text-sm text-gray-500">
-                                Last updated: {new Date(selectedRedemption.updatedAt || selectedRedemption.createdAt || '').toLocaleString()}
-                            </div>
-                            <div className="flex space-x-3">
-                                <ToastContainer />
-                                {/* Modal content... */}
-                                {statusOf(selectedRedemption) === 'pending' && (
+                            <h4 className="mb-2 text-sm font-semibold uppercase tracking-wide text-white-dark">Progress</h4>
+                            {st === 'rejected' ? (
+                                <div className="mb-5 text-sm">Rejected {fmt(open.rejectedAt)}{open.adminNote ? ` — ${open.adminNote}` : ''}. Points were returned.</div>
+                            ) : (
+                                <ol className="mb-5 space-y-3">
+                                    {steps.map((s) => (
+                                        <li key={s.label} className="flex items-start gap-3">
+                                            <span className={`mt-0.5 flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${s.done ? 'bg-success text-white' : 'border border-[#cfd4de] text-transparent'}`}>✓</span>
+                                            <div className="text-sm">
+                                                <div className={s.done ? 'font-semibold' : 'text-white-dark'}>{s.label}</div>
+                                                {(s.at || s.extra) && <div className="text-xs text-white-dark">{[fmt(s.at), s.extra].filter(Boolean).join(' · ')}</div>}
+                                            </div>
+                                        </li>
+                                    ))}
+                                </ol>
+                            )}
 
-                                    <button
-                                        onClick={() => handleApprove(selectedRedemption._id)}
-                                        disabled={isApproving}
-                                        className={`px-5 py-2.5 bg-red-600 text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition-colors flex items-center ${isApproving ? 'opacity-70 cursor-not-allowed' : 'hover:bg-red-700'
-                                            }`}
-                                    >
-                                        {isApproving ? (
-                                            <>
-                                                <svg className="animate-spin -ml-1 mr-2 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                                                </svg>
-                                                Approving...
-                                            </>
-                                        ) : (
-                                            <>
-                                                <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                                                </svg>
-                                                Approve
-                                            </>
-                                        )}
-                                    </button>
-                                )}
-                                {statusOf(selectedRedemption) !== 'rejected' && (
-                                    <div className="flex space-x-3">
-                                        <button
-                                            onClick={() => handleReject(selectedRedemption._id)}
-                                            disabled={isRejecting}
-                                            className={`px-5 py-2.5 border border-red-600 text-red-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition-colors flex items-center ${isRejecting ? 'opacity-70 cursor-not-allowed' : 'hover:bg-red-50'
-                                                }`}
-                                        >
-                                            {isRejecting ? (
-                                                <>
-                                                    <svg className="animate-spin -ml-1 mr-2 h-5 w-5 text-red-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                                                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                                                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                                                    </svg>
-                                                    Processing...
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                                    </svg>
-                                                    {selectedRedemption.approval ? 'Cancel & return points' : 'Reject'}
-                                                </>
-                                            )}
-                                        </button>
+                            {/* actions for the current step */}
+                            {st === 'pending' && (
+                                <div className="flex flex-wrap gap-2">
+                                    <button type="button" className="btn btn-success" disabled={busy} onClick={() => act('approve-redeem', {}, 'Approved')}>Approve</button>
+                                    <button type="button" className="btn btn-outline-danger" disabled={busy} onClick={reject}>Reject & return points</button>
+                                </div>
+                            )}
+                            {(st === 'approved' || st === 'pending') && (
+                                <div className="mt-4 rounded-lg border border-[#e0e6ed] p-4 dark:border-[#1b2e4b]">
+                                    <div className="mb-2 text-sm font-semibold">Send by courier</div>
+                                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                        <input className="form-input" placeholder="Courier name (e.g. DTDC)" value={courier.courierName} onChange={(e) => setCourier((c) => ({ ...c, courierName: e.target.value }))} />
+                                        <input className="form-input" placeholder="Tracking number" value={courier.trackingNumber} onChange={(e) => setCourier((c) => ({ ...c, trackingNumber: e.target.value }))} />
                                     </div>
-                                )}
-                                <button
-                                    onClick={() => setSelectedRedemption(null)}
-                                    className="px-5 py-2.5 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2 transition-colors"
-                                >
-                                    Close
-                                </button>
-                            </div>
-                        </div>
+                                    <div className="mt-2 flex flex-wrap gap-2">
+                                        <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={dispatch}>Mark as sent</button>
+                                        {st === 'approved' && <button type="button" className="btn btn-outline-danger btn-sm" disabled={busy} onClick={reject}>Reject & return points</button>}
+                                    </div>
+                                </div>
+                            )}
+                            {(st === 'dispatched' || st === 'approved') && (
+                                <button type="button" className="btn btn-success mt-4" disabled={busy} onClick={() => act('deliver-redeem', {}, 'Marked as delivered')}>Mark as delivered</button>
+                            )}
+                        </aside>
                     </div>
-                </div>
-            )}
+                );
+            })()}
         </div>
     );
-};
-
-export default Redeems;
+}
