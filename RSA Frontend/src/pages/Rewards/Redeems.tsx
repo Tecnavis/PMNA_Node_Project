@@ -34,6 +34,39 @@ const addressText = (a: any) =>
 
 const errMsg = (e: any, fallback: string) => e?.response?.data?.message || fallback;
 
+/** Small reward picture; a gift icon when there is none or it cannot load. */
+function Thumb({ src }: { src: string }) {
+    const [broken, setBroken] = useState(!src);
+    useEffect(() => setBroken(!src), [src]);
+    if (broken) {
+        return (
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-[#f1f2f6] text-[#9aa3b8] dark:bg-[#1b2e4b]">
+                <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="3" y="8" width="18" height="4" rx="1" />
+                    <path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
+                    <path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5" />
+                </svg>
+            </div>
+        );
+    }
+    return (
+        <img
+            src={src}
+            alt=""
+            loading="lazy"
+            className="h-11 w-11 shrink-0 rounded-md bg-[#f1f2f6] object-cover"
+            onError={(e) => {
+                const el = e.currentTarget;
+                if (el.dataset.fallbackTo && el.dataset.fallbackTo === el.src && !el.dataset.retried) {
+                    el.dataset.retried = '1';
+                    return;
+                }
+                setBroken(true);
+            }}
+        />
+    );
+}
+
 export default function Redeems() {
     const [rows, setRows] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
@@ -43,6 +76,8 @@ export default function Redeems() {
     const [open, setOpen] = useState<any | null>(null);
     const [busy, setBusy] = useState(false);
     const [courier, setCourier] = useState({ courierName: '', trackingNumber: '' });
+    const [picked, setPicked] = useState<Set<string>>(new Set());
+    const isAdmin = String(localStorage.getItem('role') || '').toLowerCase() === 'admin';
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -51,6 +86,7 @@ export default function Redeems() {
             const r = await axiosInstance.get(`${BASE_URL}/reward/redeems`, { timeout: 30000 });
             const list = Array.isArray(r.data?.data) ? r.data.data : [];
             setRows(list);
+            setPicked((p) => new Set([...p].filter((id) => list.some((x: any) => x._id === id))));
             setOpen((o: any) => (o ? list.find((x: any) => x._id === o._id) || null : null));
         } catch (e) {
             setError(errMsg(e, 'Could not load redemptions.'));
@@ -111,6 +147,37 @@ export default function Redeems() {
         }
         await act('dispatch-redeem', courier, 'Marked as sent');
         setCourier({ courierName: '', trackingNumber: '' });
+    };
+
+    /** Deletes requests. New / approved ones give the points back and return the item to stock. */
+    const removeRequests = async (ids: string[]) => {
+        if (!ids.length) return;
+        const list = rows.filter((r) => ids.includes(r._id));
+        const giveBack = list.filter((r) => ['pending', 'approved'].includes(statusOf(r)));
+        const pts = giveBack.reduce((t, r) => t + Number(r.pointsUsed || r.reward?.pointsRequired || 0), 0);
+        const res = await Swal.fire({
+            icon: 'warning',
+            title: ids.length === 1 ? 'Delete this request?' : `Delete ${ids.length} requests?`,
+            html: giveBack.length
+                ? `${pts.toLocaleString('en-IN')} points go back to ${giveBack.length === 1 ? personName(giveBack[0]) : `${giveBack.length} people`} and the items go back to stock.<br/>This cannot be undone.`
+                : 'This cannot be undone.',
+            showCancelButton: true,
+            confirmButtonText: 'Delete',
+            confirmButtonColor: '#e7515a',
+        });
+        if (!res.isConfirmed) return;
+        setBusy(true);
+        try {
+            const r = await axiosInstance.post(`${BASE_URL}/reward/redeems/delete`, { ids }, { timeout: 60000 });
+            Swal.fire({ icon: 'success', title: r.data?.message || 'Deleted', timer: 2200, showConfirmButton: false });
+            setPicked(new Set());
+            setOpen(null);
+            await load();
+        } catch (e) {
+            Swal.fire({ icon: 'error', title: 'Not deleted', text: errMsg(e, 'Please try again.') });
+        } finally {
+            setBusy(false);
+        }
     };
 
     const printLabel = (r: any) => {
@@ -181,6 +248,11 @@ export default function Redeems() {
                             <option key={k} value={k}>{v}</option>
                         ))}
                     </select>
+                    {isAdmin && picked.size > 0 && (
+                        <button type="button" className="btn btn-danger btn-sm ltr:ml-auto rtl:mr-auto" disabled={busy} onClick={() => removeRequests([...picked])}>
+                            Delete selected ({picked.size})
+                        </button>
+                    )}
                 </div>
 
                 {error && <p className="mb-3 text-danger">{error} <button type="button" className="underline" onClick={load}>Try again</button></p>}
@@ -189,6 +261,21 @@ export default function Redeems() {
                     <table className="table-hover">
                         <thead>
                             <tr>
+                                {isAdmin && (
+                                    <th className="w-10">
+                                        <input
+                                            type="checkbox"
+                                            className="form-checkbox"
+                                            title="Select all shown"
+                                            checked={lc.pageRows.length > 0 && lc.pageRows.every((r: any) => picked.has(r._id))}
+                                            onChange={(e) => {
+                                                const next = new Set(picked);
+                                                lc.pageRows.forEach((r: any) => (e.target.checked ? next.add(r._id) : next.delete(r._id)));
+                                                setPicked(next);
+                                            }}
+                                        />
+                                    </th>
+                                )}
                                 <th>Reward</th>
                                 <th>Redeemed by</th>
                                 <th>Courier address</th>
@@ -199,21 +286,32 @@ export default function Redeems() {
                         </thead>
                         <tbody>
                             {loading && rows.length === 0 ? (
-                                <tr><td colSpan={6} className="py-8 text-center text-white-dark">Loading…</td></tr>
+                                <tr><td colSpan={isAdmin ? 7 : 6} className="py-8 text-center text-white-dark">Loading…</td></tr>
                             ) : lc.pageRows.length === 0 ? (
-                                <tr><td colSpan={6} className="py-8 text-center text-white-dark">Nothing here</td></tr>
+                                <tr><td colSpan={isAdmin ? 7 : 6} className="py-8 text-center text-white-dark">Nothing here</td></tr>
                             ) : (
                                 lc.pageRows.map((r: any) => {
                                     const st = statusOf(r);
                                     return (
                                         <tr key={r._id} className="cursor-pointer" onClick={() => setOpen(r)}>
+                                            {isAdmin && (
+                                                <td onClick={(e) => e.stopPropagation()}>
+                                                    <input
+                                                        type="checkbox"
+                                                        className="form-checkbox"
+                                                        checked={picked.has(r._id)}
+                                                        onChange={(e) => {
+                                                            const next = new Set(picked);
+                                                            if (e.target.checked) next.add(r._id);
+                                                            else next.delete(r._id);
+                                                            setPicked(next);
+                                                        }}
+                                                    />
+                                                </td>
+                                            )}
                                             <td>
                                                 <div className="flex items-center gap-3">
-                                                    {r.reward?.image ? (
-                                                        <img src={getImageUrl(r.reward.image)} alt="" className="h-11 w-11 rounded-md object-cover" />
-                                                    ) : (
-                                                        <div className="h-11 w-11 rounded-md bg-[#f1f2f6] dark:bg-[#1b2e4b]" />
-                                                    )}
+                                                    <Thumb src={r.reward?.image ? getImageUrl(r.reward.image) : ''} />
                                                     <div>
                                                         <div className="font-semibold">{r.reward?.name || 'Deleted reward'}</div>
                                                         <div className="text-xs text-white-dark">{(r.pointsUsed || r.reward?.pointsRequired || 0).toLocaleString('en-IN')} points</div>
@@ -341,6 +439,16 @@ export default function Redeems() {
                             )}
                             {(st === 'dispatched' || st === 'approved') && (
                                 <button type="button" className="btn btn-success mt-4" disabled={busy} onClick={() => act('deliver-redeem', {}, 'Marked as delivered')}>Mark as delivered</button>
+                            )}
+                            {isAdmin && (
+                                <div className="mt-8 border-t border-[#e0e6ed] pt-4 dark:border-[#1b2e4b]">
+                                    <button type="button" className="btn btn-outline-danger btn-sm" disabled={busy} onClick={() => removeRequests([open._id])}>
+                                        Delete this request
+                                    </button>
+                                    <p className="mt-1 text-[11px] text-white-dark">
+                                        {['pending', 'approved'].includes(st) ? 'Points go back to them and the item goes back to stock.' : 'No points are changed.'}
+                                    </p>
+                                </div>
                             )}
                         </aside>
                     </div>

@@ -594,6 +594,51 @@ exports.rejectRedeemById = asyncErrorHandler(async (req, res) => {
   });
 });
 
+// POST /reward/redeems/delete  { ids: [...] }   (main admin only)
+// Deletes reward requests. Requests not yet sent (new / approved) give the points back and
+// return the item to stock first; rejected ones were already refunded; sent / delivered ones
+// are deleted without a refund (the reward was given).
+exports.deleteRedeems = asyncErrorHandler(async (req, res) => {
+  const role = req.user?.user?.role || req.user?.role;
+  if (role !== 'Admin') return res.status(403).json({ success: false, message: 'Only the admin can delete reward requests.' });
+  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : [req.body?.id]).map(String).filter((x) => mongoose.Types.ObjectId.isValid(x));
+  if (!ids.length) throw new BadRequestError('Select the requests to delete.');
+  if (ids.length > 500) throw new BadRequestError('Delete at most 500 at a time.');
+
+  let deleted = 0, refundedPoints = 0, refundedPeople = 0;
+  for (const id of ids) {
+    // delete first (atomic), then refund from the deleted copy: a request can never be refunded twice
+    const r = await Redemption.findOneAndDelete({ _id: id });
+    if (!r) continue;
+    deleted++;
+    const status = r.status || (r.rejected ? 'rejected' : r.approval ? 'approved' : 'pending');
+    if (r.rejected || ['rejected', 'dispatched', 'delivered'].includes(status)) continue;
+    const reward = await Reward.findById(r.reward).select('pointsRequired').lean();
+    const points = Number(r.pointsUsed) || Number(reward?.pointsRequired) || 0;
+    if (reward) {
+      await Reward.updateOne({ _id: reward._id }, { $inc: { stock: 1 } });
+      await Reward.updateOne({ _id: reward._id, TotalRedeem: { $gt: 0 } }, { $inc: { TotalRedeem: -1 } });
+    }
+    const modelName = r.redeemByModel;
+    if (points > 0 && modelName && mongoose.modelNames().includes(modelName)) {
+      const done = await mongoose.model(modelName).updateOne({ _id: r.user }, { $inc: { rewardPoints: points } });
+      if (done.matchedCount) {
+        refundedPoints += points;
+        refundedPeople++;
+        await recordPoints({
+          userModel: modelName, user: r.user, points, kind: 'refund',
+          note: 'Reward request deleted by RSA office - points returned', ...actorOf(req),
+        });
+      }
+    }
+  }
+  return res.status(StatusCodes.OK).json({
+    success: true,
+    deleted, refundedPoints, refundedPeople,
+    message: `${deleted} request${deleted === 1 ? '' : 's'} deleted${refundedPoints ? `, ${refundedPoints} points returned` : ''}.`,
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Delivery workflow, history, admin grant
 // ---------------------------------------------------------------------------
