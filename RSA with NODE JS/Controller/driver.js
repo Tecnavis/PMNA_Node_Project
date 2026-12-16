@@ -347,16 +347,16 @@ exports.filtergetDrivers = async (req, res) => {
 
 exports.getDriverById = async (req, res) => {
   try {
-    const driver = await Driver.findById(req.params.id)
-      .populate('vehicle.serviceType');
-    await updateScheduledBookingsForDriver(driver._id);
-
-    // calulating net total amount in hand ans totla salary
-    updateDriverFinancials(driver._id, driver.advance)
-
-    await driver.save()
-
+    // driver + overdue scheduled cases at the same time (each database trip costs ~0.25 s)
+    const [driver] = await Promise.all([
+      Driver.findById(req.params.id).populate('vehicle.serviceType'),
+      updateScheduledBookingsForDriver(req.params.id),
+    ]);
     if (!driver) return res.status(404).json({ error: 'Driver not found' });
+
+    // cash in hand / salary totals are refreshed in the background, as before
+    updateDriverFinancials(driver._id, driver.advance).catch((e) => console.error('updateDriverFinancials:', e.message));
+
     res.json(driver);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -366,6 +366,19 @@ exports.getDriverById = async (req, res) => {
 exports.updateDriver = async (req, res) => {
   try {
     const { name, idNumber, phone, personalPhoneNumber, password, vehicle, currentLocation, fcmToken } = req.body;
+
+    // Fast path for the driver app's frequent location / notification-token pings:
+    // one database trip instead of read + save.
+    const keys = Object.keys(req.body || {}).filter((k) => req.body[k] !== undefined && req.body[k] !== '');
+    if (!req.file && keys.length && keys.every((k) => k === 'currentLocation' || k === 'fcmToken')) {
+      const set = {};
+      if (currentLocation) { set.currentLocation = currentLocation; set.locationUpdatedAt = new Date(); }
+      if (fcmToken) set.fcmToken = fcmToken;
+      const updated = await Driver.findByIdAndUpdate(req.params.id, { $set: set }, { new: true, runValidators: true });
+      if (!updated) return res.status(404).json({ error: 'Driver not found' });
+      if (currentLocation) emitOps('ops:location', { type: 'driver', id: String(updated._id), name: updated.name, location: updated.currentLocation, at: updated.locationUpdatedAt });
+      return res.status(200).json(updated);
+    }
 
     const driver = await Driver.findById(req.params.id);
     if (!driver) return res.status(404).json({ error: 'Driver not found' });

@@ -1,0 +1,413 @@
+diff --git a/RSA with NODE JS/Controller/booking.js b/RSA with NODE JS/Controller/booking.js
+index 0bfb52d..2ffb013 100644
+--- a/RSA with NODE JS/Controller/booking.js	
++++ b/RSA with NODE JS/Controller/booking.js	
+@@ -758,7 +758,7 @@ exports.getAllBookings = async (req, res) => {
+         }
+         query._includeHidden = true;
+         // CRITICAL: Check and update bookings where pickupDate has been reached
+-        await updateScheduledBookings();
++        await updateScheduledBookingsThrottled();
+ 
+         // Handle pickupDate filter
+         if (hasPickupDate === 'true') {
+@@ -938,8 +938,8 @@ exports.getAllBookings = async (req, res) => {
+             query.$and = [...(query.$and || []), ...extraFilters];
+         }
+ 
+-        const total = await Booking.countDocuments(query);
+-        let bookings = await Booking.find(query)
++        const totalQ = Booking.countDocuments(query);
++        const bookingsQ = Booking.find(query)
+             .populate('baselocation')
+             .populate('showroom')
+             .populate('serviceType')
+@@ -953,33 +953,13 @@ exports.getAllBookings = async (req, res) => {
+             .sort({ createdAt: -1 })
+             .lean();
+ 
+-        //---------------------------
+-        const balanceAmount = bookings.reduce((total, booking) => {
+-            if (forStaffReport) {
+-                const isStaffInvolved = booking.receivedUser === 'Staff' || booking.previousReceivedUser === 'Staff';
+-                return isStaffInvolved ? total + (booking.givenAmountByStaff || 0) : total;
+-            }
+-
+-            if (forDriverReport &&
+-                (booking.receivedUser === 'Staff' || booking.previousReceivedUser === 'Staff') &&
+-                booking.partialReceivedAmountStaff === true) {
+-                return total + (booking.receivedAmountStaff || 0);
+-            }
+-            if (forShowroomReport) {
+-                // Calculate showroom-specific balance
+-                return total + (booking.receivedAmountShowroom || 0);
+-            }
+-            return total + (booking.receivedAmount || 0);
+-        }, 0);
+-        // Add enable field to scheduled bookings
+-        chekcAndUpdatebookingIsEnable(bookings)
+ 
+         financialQuery.workType = { $ne: 'RSAWork' };
+ 
+         // (removed a debug-only query that printed every matching booking to the log on each request)
+ 
+         // Now run your original aggregation with the corrected totalOverall
+-        const aggregationResult = await Booking.aggregate([
++        const aggregationResultQ = Booking.aggregate([
+             {
+                 $match: {
+                     ...financialQuery, // Use financialQuery here
+@@ -1193,7 +1173,7 @@ exports.getAllBookings = async (req, res) => {
+             }
+         ]);
+ 
+-        const aggregationResult2 = await Booking.aggregate([
++        const aggregationResult2Q = Booking.aggregate([
+             {
+                 $match: {
+                     ...financialQuery, // Use financialQuery here
+@@ -1210,6 +1190,30 @@ exports.getAllBookings = async (req, res) => {
+             }
+         ]);
+ 
++        // the page, the count and both totals are independent: one wait instead of four
++        const [total, bookings, aggregationResult, aggregationResult2] = await Promise.all([totalQ, bookingsQ, aggregationResultQ, aggregationResult2Q]);
++
++        //---------------------------
++        const balanceAmount = bookings.reduce((total, booking) => {
++            if (forStaffReport) {
++                const isStaffInvolved = booking.receivedUser === 'Staff' || booking.previousReceivedUser === 'Staff';
++                return isStaffInvolved ? total + (booking.givenAmountByStaff || 0) : total;
++            }
++
++            if (forDriverReport &&
++                (booking.receivedUser === 'Staff' || booking.previousReceivedUser === 'Staff') &&
++                booking.partialReceivedAmountStaff === true) {
++                return total + (booking.receivedAmountStaff || 0);
++            }
++            if (forShowroomReport) {
++                // Calculate showroom-specific balance
++                return total + (booking.receivedAmountShowroom || 0);
++            }
++            return total + (booking.receivedAmount || 0);
++        }, 0);
++        // Add enable field to scheduled bookings
++        chekcAndUpdatebookingIsEnable(bookings)
++
+         // Extract financial data from aggregation result
+         const totalCollectedAmount = aggregationResult[0]?.totalCollected || 0;
+         const overallAmount = aggregationResult[0]?.totalOverall || 0;
+@@ -1217,12 +1221,6 @@ exports.getAllBookings = async (req, res) => {
+         let balanceAmountToCollect = overallAmount - totalCollectedAmount;
+         balanceAmountToCollect += aggregationResult2[0]?.totalPartialAmount || 0
+ 
+-        console.log('Final calculations:', {
+-            totalCollectedAmount,
+-            overallAmount,
+-            advanceToCollectFromStaff,
+-            balanceAmountToCollect
+-        });
+ 
+         routeLogger.info({
+             doneBy: req.user || 'unknown',
+@@ -1388,6 +1386,19 @@ exports.pendingPaymentBooking = async (req, res) => {
+   }
+ };
+ // Helper function to update scheduled bookings when pickupDate is reached
++// Booking lists are opened many times a minute; moving due "Scheduled" cases to
++// "Booking Added" once every 15 s is enough and saves a database trip on most requests.
++let lastScheduledSweep = 0;
++let scheduledSweep = null;
++function updateScheduledBookingsThrottled() {
++    const now = Date.now();
++    if (scheduledSweep) return scheduledSweep;
++    if (now - lastScheduledSweep < 15000) return Promise.resolve();
++    lastScheduledSweep = now;
++    scheduledSweep = updateScheduledBookings().finally(() => { scheduledSweep = null; });
++    return scheduledSweep;
++}
++
+ async function updateScheduledBookings() {
+     try {
+         const now = new Date();
+@@ -1732,13 +1743,12 @@ exports.updateBooking = async (req, res) => {
+ 
+         // Check if the body contains 'driver' and handle 'provider' if it exists
+         if (updatedData.driver) {
+-            const booking = await Booking.findById(id); // Fetch the existing booking to check for the provider
+-            if (booking && booking.provider) {
+-                // If there's a provider and driver is being set, remove provider and set driver
+-                await Booking.updateOne({ _id: id }, { $unset: { provider: "" } }); // Remove provider
+-            }
+-            // Fetch driver details
+-            const driver = await Driver.findById(updatedData.driver);
++            // Remove the provider (when a driver is being set) and fetch the driver at the same time;
++            // the booking was already loaded above, no need to read it again.
++            const [, driver] = await Promise.all([
++                booking.provider ? Booking.updateOne({ _id: id }, { $unset: { provider: "" } }) : null,
++                Driver.findById(updatedData.driver).select('vehicle').lean(),
++            ]);
+             if (!driver) {
+ 
+                 routeLogger.info({
+@@ -1766,12 +1776,9 @@ exports.updateBooking = async (req, res) => {
+         }
+ 
+         // Check if the body contains 'provider' and handle 'driver' if it exists
+-        if (updatedData.provider) {
+-            const booking = await Booking.findById(id); // Fetch the existing booking to check for the driver
+-            if (booking && booking.driver) {
+-                // If there's a driver and provider is being set, remove driver and set provider
+-                await Booking.updateOne({ _id: id }, { $unset: { driver: "" } }); // Remove driver
+-            }
++        if (updatedData.provider && booking.driver) {
++            // A provider is being set: remove the driver (booking already loaded above)
++            await Booking.updateOne({ _id: id }, { $unset: { driver: "" } });
+         }
+         // Handle uploaded images
+         if (req.files && req.files.length > 0) {
+diff --git a/RSA with NODE JS/Controller/driver.js b/RSA with NODE JS/Controller/driver.js
+index 1e51398..d4a4971 100644
+--- a/RSA with NODE JS/Controller/driver.js	
++++ b/RSA with NODE JS/Controller/driver.js	
+@@ -347,16 +347,16 @@ exports.filtergetDrivers = async (req, res) => {
+ 
+ exports.getDriverById = async (req, res) => {
+   try {
+-    const driver = await Driver.findById(req.params.id)
+-      .populate('vehicle.serviceType');
+-    await updateScheduledBookingsForDriver(driver._id);
+-
+-    // calulating net total amount in hand ans totla salary
+-    updateDriverFinancials(driver._id, driver.advance)
++    // driver + overdue scheduled cases at the same time (each database trip costs ~0.25 s)
++    const [driver] = await Promise.all([
++      Driver.findById(req.params.id).populate('vehicle.serviceType'),
++      updateScheduledBookingsForDriver(req.params.id),
++    ]);
++    if (!driver) return res.status(404).json({ error: 'Driver not found' });
+ 
+-    await driver.save()
++    // cash in hand / salary totals are refreshed in the background, as before
++    updateDriverFinancials(driver._id, driver.advance).catch((e) => console.error('updateDriverFinancials:', e.message));
+ 
+-    if (!driver) return res.status(404).json({ error: 'Driver not found' });
+     res.json(driver);
+   } catch (error) {
+     res.status(500).json({ error: error.message });
+@@ -367,6 +367,19 @@ exports.updateDriver = async (req, res) => {
+   try {
+     const { name, idNumber, phone, personalPhoneNumber, password, vehicle, currentLocation, fcmToken } = req.body;
+ 
++    // Fast path for the driver app's frequent location / notification-token pings:
++    // one database trip instead of read + save.
++    const keys = Object.keys(req.body || {}).filter((k) => req.body[k] !== undefined && req.body[k] !== '');
++    if (!req.file && keys.length && keys.every((k) => k === 'currentLocation' || k === 'fcmToken')) {
++      const set = {};
++      if (currentLocation) { set.currentLocation = currentLocation; set.locationUpdatedAt = new Date(); }
++      if (fcmToken) set.fcmToken = fcmToken;
++      const updated = await Driver.findByIdAndUpdate(req.params.id, { $set: set }, { new: true, runValidators: true });
++      if (!updated) return res.status(404).json({ error: 'Driver not found' });
++      if (currentLocation) emitOps('ops:location', { type: 'driver', id: String(updated._id), name: updated.name, location: updated.currentLocation, at: updated.locationUpdatedAt });
++      return res.status(200).json(updated);
++    }
++
+     const driver = await Driver.findById(req.params.id);
+     if (!driver) return res.status(404).json({ error: 'Driver not found' });
+ 
+diff --git a/RSA with NODE JS/config/socket.js b/RSA with NODE JS/config/socket.js
+index b0cc11e..b26613c 100644
+--- a/RSA with NODE JS/config/socket.js	
++++ b/RSA with NODE JS/config/socket.js	
+@@ -5,11 +5,11 @@ const express = require("express")
+ const app = express();
+ const server = http.createServer(app);
+ 
+-// Add memory usage monitoring
++// Memory check: only log when memory is getting high (was a log line every 30 s)
+ setInterval(() => {
+-    const memoryUsage = process.memoryUsage();
+-    console.log(`Memory usage: ${Math.round(memoryUsage.heapUsed / 1024 / 1024)}MB`);
+-}, 30000); // Log every 30 seconds
++    const mb = Math.round(process.memoryUsage().heapUsed / 1024 / 1024);
++    if (mb > 350) console.warn(`High memory usage: ${mb}MB`);
++}, 60000).unref();
+ 
+ const io = new Server(server, {
+     cors: {
+diff --git a/RSA with NODE JS/services/driverService.js b/RSA with NODE JS/services/driverService.js
+index a3453fb..cb9993a 100644
+--- a/RSA with NODE JS/services/driverService.js	
++++ b/RSA with NODE JS/services/driverService.js	
+@@ -51,7 +51,7 @@ const getTotalDriverExpense = async (driverId) => {
+ // ..........................................................................................................
+ async function calculateNetTotalAmountInHand(driverId) {
+     // First aggregation for regular bookings
+-    const result = await Booking.aggregate([
++    const resultQ = Booking.aggregate([
+         {
+             $match: {
+                 driver: new mongoose.Types.ObjectId(driverId),
+@@ -180,7 +180,7 @@ async function calculateNetTotalAmountInHand(driverId) {
+     ]);
+ 
+     // Second aggregation for partial payment bookings (cashPending true)
+-    const partialPaymentResult = await Booking.aggregate([
++    const partialPaymentResultQ = Booking.aggregate([
+         {
+             $match: {
+                 driver: new mongoose.Types.ObjectId(driverId),
+@@ -214,7 +214,7 @@ async function calculateNetTotalAmountInHand(driverId) {
+             }
+         }
+     ]);
+- const firstCasePaymentResult = await Booking.aggregate([
++ const firstCasePaymentResultQ = Booking.aggregate([
+         {
+             $match: {
+                 driver: new mongoose.Types.ObjectId(driverId),
+@@ -287,7 +287,7 @@ async function calculateNetTotalAmountInHand(driverId) {
+     // ]);
+   
+         // new condition................................
+-         const newCasePaymentResult = await Booking.aggregate([
++         const newCasePaymentResultQ = Booking.aggregate([
+         {
+             $match: {
+                 driver: new mongoose.Types.ObjectId(driverId),
+@@ -323,7 +323,7 @@ async function calculateNetTotalAmountInHand(driverId) {
+         }
+     ]);
+ // new condition................................
+-         const lastCasePaymentResult = await Booking.aggregate([
++         const lastCasePaymentResultQ = Booking.aggregate([
+         {
+             $match: {
+                 driver: new mongoose.Types.ObjectId(driverId),
+@@ -359,22 +359,8 @@ async function calculateNetTotalAmountInHand(driverId) {
+             }
+         }
+     ]);
+-    // Before the return statement, add this console.log:
+-console.log({
+-  "Regular Bookings": result[0]?.netTotalAmount || 0,
+-  "Partial Payments": partialPaymentResult[0]?.netPartialAmount || 0,
+-  "First Case (Driver after Staff)": firstCasePaymentResult[0]?.netFirstCaseAmount || 0,
+-//   "Third Case (Staff after Driver, givenAmountByStaff=0)": thirdCasePaymentResult[0]?.netThirdCaseAmount || 0,
+-  "New Case (Driver after Staff, receivedAmount=0)": newCasePaymentResult[0]?.netNewCaseAmount || 0,
+-  "Last Case (Staff after Driver, multipleReceivedUser)": lastCasePaymentResult[0]?.netLastCaseAmount || 0,
+-  "Total Sum": 
+-    (result[0]?.netTotalAmount || 0) +
+-    (partialPaymentResult[0]?.netPartialAmount || 0) +
+-    (firstCasePaymentResult[0]?.netFirstCaseAmount || 0) +
+-    // (thirdCasePaymentResult[0]?.netThirdCaseAmount || 0) +
+-    (newCasePaymentResult[0]?.netNewCaseAmount || 0) +
+-    (lastCasePaymentResult[0]?.netLastCaseAmount || 0)
+-});
++    // the five sums are independent: ask the database for all of them at once
++    const [result, partialPaymentResult, firstCasePaymentResult, newCasePaymentResult, lastCasePaymentResult] = await Promise.all([resultQ, partialPaymentResultQ, firstCasePaymentResultQ, newCasePaymentResultQ, lastCasePaymentResultQ]);
+     return (
+         (result[0]?.netTotalAmount || 0) +
+         (partialPaymentResult[0]?.netPartialAmount || 0)+
+@@ -420,56 +406,19 @@ async function calculateTotalSalary(driverId) {
+ async function updateScheduledBookingsForDriver(driverId) {
+     try {
+         const now = new Date();
+-        
+-        // Find all scheduled bookings for this driver where pickupDate has passed
+-        const bookingsToUpdate = await Booking.find({
+-            driver: new mongoose.Types.ObjectId(driverId),
+-            status: 'Scheduled',
+-            pickupDate: { $lte: now }
+-        });
+-
+-        if (bookingsToUpdate.length > 0) {
+-            console.log(`Found ${bookingsToUpdate.length} scheduled bookings to update for driver ${driverId}`);
+-            
+-            // Update all matching bookings
+-            const result = await Booking.updateMany(
+-                {
+-                    driver: new mongoose.Types.ObjectId(driverId),
+-                    status: 'Scheduled',
+-                    pickupDate: { $lte: now }
+-                },
+-                {
+-                    $set: {
+-                        status: 'Booking Added',
+-                        activatedAt: now
+-                    }
+-                }
+-            );
+-
+-            console.log(`Updated ${result.modifiedCount} bookings from Scheduled to Booking Added for driver ${driverId}`);
+-
+-            // Emit socket events for real-time updates (if you have socket.io setup)
+-            if (result.modifiedCount > 0) {
+-                const updatedBookings = await Booking.find({
+-                    driver: new mongoose.Types.ObjectId(driverId),
+-                    status: 'Booking Added',
+-                    activatedAt: { $gte: new Date(now.getTime() - 1000) } // Bookings updated in the last second
+-                }).populate('baselocation company driver provider').lean();
+-
+-                // If you have socket.io, emit events for each updated booking
+-                // updatedBookings.forEach(booking => {
+-                //     io.emit("bookingActivated", {
+-                //         type: 'bookingActivated',
+-                //         bookingId: booking._id,
+-                //         booking: booking
+-                //     });
+-                // });
+-            }
+-
+-            return result.modifiedCount;
++        // one database call (the old code searched, updated, then searched again)
++        const result = await Booking.updateMany(
++            {
++                driver: new mongoose.Types.ObjectId(String(driverId)),
++                status: 'Scheduled',
++                pickupDate: { $lte: now }
++            },
++            { $set: { status: 'Booking Added', activatedAt: now } }
++        );
++        if (result.modifiedCount) {
++            console.log(`Updated ${result.modifiedCount} scheduled bookings to Booking Added for driver ${driverId}`);
+         }
+-        
+-        return 0;
++        return result.modifiedCount;
+     } catch (error) {
+         console.error('Error updating scheduled bookings for driver:', error);
+         return 0;
+@@ -507,14 +456,16 @@ async function updateDriverFinancials(driverId, advance = 0) {
+         if (updatedBookingsCount > 0) {
+             console.log(`Updated ${updatedBookingsCount} scheduled bookings before financial calculation`);
+         }
+-    const netTotalAmount = await calculateNetTotalAmountInHand(driverId);
+-    const totalSalary = await calculateTotalSalary(driverId);
+-
+-    const totalExpense = await calculateMonthlyExpense(driverId);
+-    const expense = await calculateTotalExpense(driverId);
+-    const dieselExpense = await calculateMonthlyDieselExpense(driverId);
+-    const monthlySalary = await calculateMonthlySalary(driverId);
+-    const monthlyAdvance = await calculateTotalAdvance(driverId);
++    // all independent sums, asked for at the same time (was one after another)
++    const [netTotalAmount, totalSalary, totalExpense, expense, dieselExpense, monthlySalary, monthlyAdvance] = await Promise.all([
++        calculateNetTotalAmountInHand(driverId),
++        calculateTotalSalary(driverId),
++        calculateMonthlyExpense(driverId),
++        calculateTotalExpense(driverId),
++        calculateMonthlyDieselExpense(driverId),
++        calculateMonthlySalary(driverId),
++        calculateTotalAdvance(driverId),
++    ]);
+ 
+     const finalCashInHand = netTotalAmount + advance
+     const balance = calculateBalanceAmount(finalCashInHand, totalSalary) || 0
+@@ -574,7 +525,6 @@ async function calculateMonthlyExpense(driverId) {
+             }
+         }
+     ]);
+-    console.log("result", result)
+     return result[0]?.monthlyExpense || 0;
+ }
+ // Calculating the current monthlyExpense

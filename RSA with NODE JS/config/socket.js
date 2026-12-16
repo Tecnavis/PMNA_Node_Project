@@ -5,11 +5,11 @@ const express = require("express")
 const app = express();
 const server = http.createServer(app);
 
-// Add memory usage monitoring
+// Memory check: only log when memory is getting high (was a log line every 30 s)
 setInterval(() => {
-    const memoryUsage = process.memoryUsage();
-    console.log(`Memory usage: ${Math.round(memoryUsage.heapUsed / 1024 / 1024)}MB`);
-}, 30000); // Log every 30 seconds
+    const mb = Math.round(process.memoryUsage().heapUsed / 1024 / 1024);
+    if (mb > 350) console.warn(`High memory usage: ${mb}MB`);
+}, 60000).unref();
 
 const io = new Server(server, {
     cors: {

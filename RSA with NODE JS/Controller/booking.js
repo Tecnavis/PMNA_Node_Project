@@ -758,7 +758,7 @@ exports.getAllBookings = async (req, res) => {
         }
         query._includeHidden = true;
         // CRITICAL: Check and update bookings where pickupDate has been reached
-        await updateScheduledBookings();
+        await updateScheduledBookingsThrottled();
 
         // Handle pickupDate filter
         if (hasPickupDate === 'true') {
@@ -938,8 +938,8 @@ exports.getAllBookings = async (req, res) => {
             query.$and = [...(query.$and || []), ...extraFilters];
         }
 
-        const total = await Booking.countDocuments(query);
-        let bookings = await Booking.find(query)
+        const totalQ = Booking.countDocuments(query);
+        const bookingsQ = Booking.find(query)
             .populate('baselocation')
             .populate('showroom')
             .populate('serviceType')
@@ -953,33 +953,13 @@ exports.getAllBookings = async (req, res) => {
             .sort({ createdAt: -1 })
             .lean();
 
-        //---------------------------
-        const balanceAmount = bookings.reduce((total, booking) => {
-            if (forStaffReport) {
-                const isStaffInvolved = booking.receivedUser === 'Staff' || booking.previousReceivedUser === 'Staff';
-                return isStaffInvolved ? total + (booking.givenAmountByStaff || 0) : total;
-            }
-
-            if (forDriverReport &&
-                (booking.receivedUser === 'Staff' || booking.previousReceivedUser === 'Staff') &&
-                booking.partialReceivedAmountStaff === true) {
-                return total + (booking.receivedAmountStaff || 0);
-            }
-            if (forShowroomReport) {
-                // Calculate showroom-specific balance
-                return total + (booking.receivedAmountShowroom || 0);
-            }
-            return total + (booking.receivedAmount || 0);
-        }, 0);
-        // Add enable field to scheduled bookings
-        chekcAndUpdatebookingIsEnable(bookings)
 
         financialQuery.workType = { $ne: 'RSAWork' };
 
         // (removed a debug-only query that printed every matching booking to the log on each request)
 
         // Now run your original aggregation with the corrected totalOverall
-        const aggregationResult = await Booking.aggregate([
+        const aggregationResultQ = Booking.aggregate([
             {
                 $match: {
                     ...financialQuery, // Use financialQuery here
@@ -1193,7 +1173,7 @@ exports.getAllBookings = async (req, res) => {
             }
         ]);
 
-        const aggregationResult2 = await Booking.aggregate([
+        const aggregationResult2Q = Booking.aggregate([
             {
                 $match: {
                     ...financialQuery, // Use financialQuery here
@@ -1210,6 +1190,30 @@ exports.getAllBookings = async (req, res) => {
             }
         ]);
 
+        // the page, the count and both totals are independent: one wait instead of four
+        const [total, bookings, aggregationResult, aggregationResult2] = await Promise.all([totalQ, bookingsQ, aggregationResultQ, aggregationResult2Q]);
+
+        //---------------------------
+        const balanceAmount = bookings.reduce((total, booking) => {
+            if (forStaffReport) {
+                const isStaffInvolved = booking.receivedUser === 'Staff' || booking.previousReceivedUser === 'Staff';
+                return isStaffInvolved ? total + (booking.givenAmountByStaff || 0) : total;
+            }
+
+            if (forDriverReport &&
+                (booking.receivedUser === 'Staff' || booking.previousReceivedUser === 'Staff') &&
+                booking.partialReceivedAmountStaff === true) {
+                return total + (booking.receivedAmountStaff || 0);
+            }
+            if (forShowroomReport) {
+                // Calculate showroom-specific balance
+                return total + (booking.receivedAmountShowroom || 0);
+            }
+            return total + (booking.receivedAmount || 0);
+        }, 0);
+        // Add enable field to scheduled bookings
+        chekcAndUpdatebookingIsEnable(bookings)
+
         // Extract financial data from aggregation result
         const totalCollectedAmount = aggregationResult[0]?.totalCollected || 0;
         const overallAmount = aggregationResult[0]?.totalOverall || 0;
@@ -1217,12 +1221,6 @@ exports.getAllBookings = async (req, res) => {
         let balanceAmountToCollect = overallAmount - totalCollectedAmount;
         balanceAmountToCollect += aggregationResult2[0]?.totalPartialAmount || 0
 
-        console.log('Final calculations:', {
-            totalCollectedAmount,
-            overallAmount,
-            advanceToCollectFromStaff,
-            balanceAmountToCollect
-        });
 
         routeLogger.info({
             doneBy: req.user || 'unknown',
@@ -1388,6 +1386,19 @@ exports.pendingPaymentBooking = async (req, res) => {
   }
 };
 // Helper function to update scheduled bookings when pickupDate is reached
+// Booking lists are opened many times a minute; moving due "Scheduled" cases to
+// "Booking Added" once every 15 s is enough and saves a database trip on most requests.
+let lastScheduledSweep = 0;
+let scheduledSweep = null;
+function updateScheduledBookingsThrottled() {
+    const now = Date.now();
+    if (scheduledSweep) return scheduledSweep;
+    if (now - lastScheduledSweep < 15000) return Promise.resolve();
+    lastScheduledSweep = now;
+    scheduledSweep = updateScheduledBookings().finally(() => { scheduledSweep = null; });
+    return scheduledSweep;
+}
+
 async function updateScheduledBookings() {
     try {
         const now = new Date();
@@ -1732,13 +1743,12 @@ exports.updateBooking = async (req, res) => {
 
         // Check if the body contains 'driver' and handle 'provider' if it exists
         if (updatedData.driver) {
-            const booking = await Booking.findById(id); // Fetch the existing booking to check for the provider
-            if (booking && booking.provider) {
-                // If there's a provider and driver is being set, remove provider and set driver
-                await Booking.updateOne({ _id: id }, { $unset: { provider: "" } }); // Remove provider
-            }
-            // Fetch driver details
-            const driver = await Driver.findById(updatedData.driver);
+            // Remove the provider (when a driver is being set) and fetch the driver at the same time;
+            // the booking was already loaded above, no need to read it again.
+            const [, driver] = await Promise.all([
+                booking.provider ? Booking.updateOne({ _id: id }, { $unset: { provider: "" } }) : null,
+                Driver.findById(updatedData.driver).select('vehicle').lean(),
+            ]);
             if (!driver) {
 
                 routeLogger.info({
@@ -1766,12 +1776,9 @@ exports.updateBooking = async (req, res) => {
         }
 
         // Check if the body contains 'provider' and handle 'driver' if it exists
-        if (updatedData.provider) {
-            const booking = await Booking.findById(id); // Fetch the existing booking to check for the driver
-            if (booking && booking.driver) {
-                // If there's a driver and provider is being set, remove driver and set provider
-                await Booking.updateOne({ _id: id }, { $unset: { driver: "" } }); // Remove driver
-            }
+        if (updatedData.provider && booking.driver) {
+            // A provider is being set: remove the driver (booking already loaded above)
+            await Booking.updateOne({ _id: id }, { $unset: { driver: "" } });
         }
         // Handle uploaded images
         if (req.files && req.files.length > 0) {
