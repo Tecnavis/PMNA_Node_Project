@@ -820,13 +820,15 @@ exports.getArchivedBookings = asyncErrorHandler(async (req, res) => {
             query.$or = require('../utils/bookingSearch').bookingFieldConditions(search);
         }
 
-        const total = await BookingArchive.countDocuments(query);
+        const totalQ = BookingArchive.countDocuments(query);
         
-        const bookings = await BookingArchive.find(query)
+        const bookingsQ = BookingArchive.find(query)
             .sort({ archiveDate: -1 })
             .skip(skip)
             .limit(limitNum)
             .lean();
+        
+        const [total, bookings] = await Promise.all([totalQ, bookingsQ]); // count + page together
 
         const totalPages = Math.ceil(total / limitNum);
         

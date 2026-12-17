@@ -29,6 +29,36 @@ async function calculateNetTotalAmountInHand(companyId) {
     return result[0]?.netTotalAmount || 0;
 }
 
+// Same amount as calculateNetTotalAmountInHand, for many companies in ONE query. Returns Map(id -> amount).
+async function companyCashForIds(ids) {
+    const rows = await Booking.aggregate([
+        {
+            $match: {
+                company: { $in: ids },
+                status: 'Order Completed',
+                workType: 'RSAWork',
+                $or: [{ approve: false }, { approve: { $exists: false } }]
+            }
+        },
+        {
+            $group: {
+                _id: '$company',
+                netTotalAmount: {
+                    $sum: {
+                        $cond: {
+                            if: { $gte: ['$receivedAmountByCompany', '$totalAmount'] },
+                            then: 0,
+                            else: { $subtract: ['$totalAmount', '$receivedAmountByCompany'] }
+                        }
+                    }
+                }
+            }
+        }
+    ]);
+    return new Map(rows.map((r) => [String(r._id), r.netTotalAmount || 0]));
+}
+
 module.exports = {
-    calculateNetTotalAmountInHand
+    calculateNetTotalAmountInHand,
+    companyCashForIds
 }

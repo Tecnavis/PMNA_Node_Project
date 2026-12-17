@@ -1,6 +1,6 @@
-RSA server speed fix (Dec 2026)
-- Copy the "RSA with NODE JS" folder over the one in your repo (same paths), or run:
-      git apply rsa_speed_fix\speed.patch
-- Also remove the big patch file that was committed by mistake:
-      git rm changes.patch
-- Commit and push; Render redeploys. No database changes.
+RSA speed fix 2 (17 Dec 2026)  -  apply on top of the "speed" commit (2ad093c)
+
+From your repo folder:
+    git apply rsa_speed_fix_2\speed2.patch
+(or copy the "RSA Frontend" and "RSA with NODE JS" folders over yours - same paths)
+Then commit and push. Render redeploys the server; the admin site rebuilds. No database changes.

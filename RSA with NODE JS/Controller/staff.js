@@ -5,7 +5,8 @@ const bcrypt = require('bcryptjs');
 const isHashed = (value) => typeof value === 'string' && /^\$2[aby]\$\d{2}\$/.test(value);
 const hashPassword = (plain) => bcrypt.hash(String(plain), 10);
 const jwt = require('jsonwebtoken');
-const { calculateNetTotalAmountInHand } = require('../services/staffService');
+const { calculateNetTotalAmountInHand, staffCashForIds } = require('../services/staffService');
+const { applyCashInHand } = require('../utils/applyCashInHand');
 
 // Create Staff
 exports.createStaff = async (req, res) => {
@@ -33,14 +34,8 @@ exports.getAllStaff = async (req, res) => {
   try {
     const staff = await Staff.find().populate('role');
 
-    const staffWithAmount = await Promise.all(
-      staff.map(async (st) => {
-        const netAmount = await calculateNetTotalAmountInHand(st._id);
-        st.cashInHand = netAmount;
-        await st.save();
-        return st;
-      })
-    );
+    // everyone's amount in two queries (was two queries + one save per staff member)
+    const staffWithAmount = applyCashInHand(Staff, staff, await staffCashForIds(staff.map((x) => x._id)));
 
     res.status(200).json(staffWithAmount);
   } catch (error) {
@@ -82,14 +77,8 @@ exports.filterGetStaffs = async (req, res) => {
 
     const staffs = await Staff.find(filter);
 
-    const staffWithAmount = await Promise.all(
-      staffs.map(async (st) => {
-        const netAmount = await calculateNetTotalAmountInHand(st._id);
-        st.cashInHand = netAmount;
-        await st.save();
-        return st;
-      })
-    );
+    // everyone's amount in two queries (was two queries + one save per staff member)
+    const staffWithAmount = applyCashInHand(Staff, staffs, await staffCashForIds(staffs.map((x) => x._id)));
 
     res.json(staffWithAmount);
   } catch (error) {

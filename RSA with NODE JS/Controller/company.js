@@ -1,6 +1,7 @@
 // controllers/company.controller.js
 const Company = require('../Model/company');
-const { calculateNetTotalAmountInHand } = require('../services/companyService');
+const { calculateNetTotalAmountInHand, companyCashForIds } = require('../services/companyService');
+const { applyCashInHand } = require('../utils/applyCashInHand');
 
 exports.createCompany = async (req, res) => {
   try {
@@ -41,14 +42,8 @@ exports.getCompanies = async (req, res) => {
   try {
     const companies = await Company.find().populate('vehicle.serviceType');
 
-    const staffWithAmount = await Promise.all(
-      companies.map(async (st) => {
-        const netAmount = await calculateNetTotalAmountInHand(st._id);
-        st.cashInHand = netAmount;
-        await st.save();
-        return st;
-      })
-    );
+    // every company's amount in one query (was one query + one save per company)
+    const staffWithAmount = applyCashInHand(Company, companies, await companyCashForIds(companies.map((c) => c._id)));
 
     res.json(staffWithAmount);
   } catch (error) {
@@ -141,14 +136,8 @@ exports.filtergetCompanies = async (req, res) => {
 
     const company = await Company.find(filter).populate('vehicle.serviceType');
 
-    const staffWithAmount = await Promise.all(
-      company.map(async (st) => {
-        const netAmount = await calculateNetTotalAmountInHand(st._id);
-        st.cashInHand = netAmount;
-        await st.save();
-        return st;
-      })
-    );
+    // every company's amount in one query (was one query + one save per company)
+    const staffWithAmount = applyCashInHand(Company, company, await companyCashForIds(company.map((c) => c._id)));
 
     res.json(staffWithAmount);
   } catch (error) {

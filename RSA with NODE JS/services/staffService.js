@@ -81,7 +81,6 @@ async function calculateTotalAmount(staffId) {
 }
 
 async function calculateReceivedTotalAmount(staffId) {
-    console.log("calculateReceivedTotalAmount staffId:", staffId);
     try {
         const result = await ReceivedDetails.aggregate([
             {
@@ -112,12 +111,7 @@ async function calculateReceivedTotalAmount(staffId) {
             }
         ]);
 
-        console.log('--- Received Details Aggregation Results ---');
-        
         const total = result[0]?.netTotalAmount || 0;
-        console.log('Calculated netTotalAmount:', total);
-        console.log('--- End of Results ---');
-        
         return total;
     } catch (error) {
         console.error('Error calculating received total amount:', {
@@ -136,12 +130,6 @@ async function calculateNetTotalAmountInHand(staffId) {
             calculateReceivedTotalAmount(staffId)
         ]);
 
-        console.log('Combined Calculation Results:', {
-            fromBookings: netAmount,
-            fromReceivedDetails: receivedAmount,
-            combinedTotal: netAmount + receivedAmount
-        });
-
         return netAmount + receivedAmount;
     } catch (error) {
         console.error('Error in combined calculation:', error);
@@ -149,7 +137,68 @@ async function calculateNetTotalAmountInHand(staffId) {
     }
 }
 
+// Same amount as calculateNetTotalAmountInHand, for many staff in TWO queries (one per collection,
+// run together) instead of two per staff member. Returns Map(id -> amount).
+async function staffCashForIds(ids) {
+    const oids = ids.map((id) => new mongoose.Types.ObjectId(String(id)));
+    const [bookingRows, receivedRows] = await Promise.all([
+        Booking.aggregate([
+            {
+                $match: {
+                    $and: [
+                        {
+                            $or: [
+                                { receivedUserId: { $in: oids }, receivedUser: 'Staff' },
+                                { previousReceivedUserId: { $in: oids }, previousReceivedUser: 'Staff' }
+                            ]
+                        },
+                        {
+                            $or: [
+                                { cashPending: false, status: 'Order Completed', workType: 'PaymentWork' },
+                                { cashPending: true, partialPayment: true, status: 'Order Completed', workType: 'PaymentWork' }
+                            ]
+                        }
+                    ]
+                }
+            },
+            {
+                $project: {
+                    netAmount: { $subtract: ['$receivedAmountStaff', { $ifNull: ['$givenAmountByStaff', 0] }] },
+                    // a booking counts once for each staff member it belongs to (as receiver or previous receiver)
+                    staffIds: {
+                        $setUnion: [[
+                            { $cond: [{ $eq: ['$receivedUser', 'Staff'] }, '$receivedUserId', null] },
+                            { $cond: [{ $eq: ['$previousReceivedUser', 'Staff'] }, '$previousReceivedUserId', null] }
+                        ]]
+                    }
+                }
+            },
+            { $unwind: '$staffIds' },
+            { $match: { staffIds: { $in: oids } } },
+            { $group: { _id: '$staffIds', net: { $sum: '$netAmount' } } }
+        ]),
+        ReceivedDetails.aggregate([
+            { $match: { receivedUserId: { $in: oids }, receivedUser: 'Staff', fileNumber: 'Advance Deduction' } },
+            {
+                $group: {
+                    _id: '$receivedUserId',
+                    totalReceived: { $sum: { $toDouble: '$receivedAmount' } },
+                    totalGiven: { $sum: { $toDouble: '$givenAmountByStaff' } }
+                }
+            },
+            { $project: { net: { $subtract: ['$totalReceived', '$totalGiven'] } } }
+        ])
+    ]);
+    const out = new Map();
+    for (const r of [...bookingRows, ...receivedRows]) {
+        const k = String(r._id);
+        out.set(k, (out.get(k) || 0) + (r.net || 0));
+    }
+    return out;
+}
+
 module.exports = {
+    staffCashForIds,
     calculateTotalAmount,
     calculateReceivedTotalAmount,
      calculateNetTotalAmountInHand

@@ -261,10 +261,10 @@ exports.getCashCollectionDetailsByStaffId = async (req, res) => {
         const skip = (page - 1) * pageSize;
 
         // Get total count of documents
-        const totalRecords = await CashCollectionDetails.countDocuments(query);
+        const totalRecordsQ = CashCollectionDetails.countDocuments(query);
 
         // Get paginated data
-        const cashCollections = await CashCollectionDetails.find(query)
+        const cashCollectionsQ = CashCollectionDetails.find(query)
             .sort({ createdAt: -1 })
             .skip(skip)
             .limit(parseInt(pageSize))
@@ -280,6 +280,7 @@ exports.getCashCollectionDetailsByStaffId = async (req, res) => {
                 path: 'receivedUserId',
                 select: 'name'
             });
+        const [totalRecords, cashCollections] = await Promise.all([totalRecordsQ, cashCollectionsQ]); // count + page together
 
         if (!cashCollections || cashCollections.length === 0) {
             return res.status(404).json({ 

@@ -354,8 +354,8 @@ exports.getReceivedDetailsStaff = async (req, res) => {
 
         // Get paginated results
         const skip = (page - 1) * pageSize;
-        const total = await CashCollectionDetailsStaff.countDocuments(query);
-        const details = await CashCollectionDetailsStaff.find(query)
+        const totalQ = CashCollectionDetailsStaff.countDocuments(query);
+        const detailsQ = CashCollectionDetailsStaff.find(query)
             .populate('staff', 'name')
             .populate('receivedUserId', 'name')
             .populate('driver', 'name')
@@ -363,6 +363,7 @@ exports.getReceivedDetailsStaff = async (req, res) => {
             .sort({ createdAt: -1 })
             .skip(skip)
             .limit(parseInt(pageSize));
+        const [total, details] = await Promise.all([totalQ, detailsQ]); // count + page together
 
         // Calculate totals
         const totals = await CashCollectionDetailsStaff.aggregate([

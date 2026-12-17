@@ -688,8 +688,8 @@ exports.getOrderCompletedBookings = async (req, res) => {
         }
 
         // Pagination and sorting by createdAt in descending order
-        const total = await Booking.countDocuments(query);
-        const bookings = await Booking.find(query)
+        const totalQ = Booking.countDocuments(query);
+        const bookingsQ = Booking.find(query)
             .populate('baselocation')
             .populate('showroom')
             .populate('serviceType')
@@ -700,7 +700,8 @@ exports.getOrderCompletedBookings = async (req, res) => {
 
             .skip((page - 1) * limit) // Now this will work correctly with search
             .limit(limit)
-            .sort({ createdAt: -1 });  // Sorting by createdAt in descending order
+            .sort({ createdAt: -1 });
+        const [total, bookings] = await Promise.all([totalQ, bookingsQ]); // count + page together  // Sorting by createdAt in descending order
 
         res.status(200).json({
             total,
@@ -1386,55 +1387,12 @@ exports.pendingPaymentBooking = async (req, res) => {
   }
 };
 // Helper function to update scheduled bookings when pickupDate is reached
-// Booking lists are opened many times a minute; moving due "Scheduled" cases to
-// "Booking Added" once every 15 s is enough and saves a database trip on most requests.
-let lastScheduledSweep = 0;
-let scheduledSweep = null;
-function updateScheduledBookingsThrottled() {
-    const now = Date.now();
-    if (scheduledSweep) return scheduledSweep;
-    if (now - lastScheduledSweep < 15000) return Promise.resolve();
-    lastScheduledSweep = now;
-    scheduledSweep = updateScheduledBookings().finally(() => { scheduledSweep = null; });
-    return scheduledSweep;
-}
+const { sweepScheduledBookings } = require('../services/scheduledSweep');
+const updateScheduledBookingsThrottled = () => sweepScheduledBookings();
 
 async function updateScheduledBookings() {
-    try {
-        const now = new Date();
-        const result = await Booking.updateMany(
-            {
-                status: 'Scheduled',
-                pickupDate: { $lte: now }
-            },
-            {
-                $set: {
-                    status: 'Booking Added',
-                    activatedAt: now
-                }
-            }
-        );
-
-        if (result.modifiedCount > 0) {
-            console.log(`Updated ${result.modifiedCount} bookings from Scheduled to Booking Added`);
-            
-            // Emit socket event for real-time updates
-            const updatedBookings = await Booking.find({
-                status: 'Booking Added',
-                activatedAt: { $gte: new Date(now.getTime() - 1000) } // Bookings updated in the last second
-            }).populate('baselocation company driver provider').lean();
-
-            updatedBookings.forEach(booking => {
-                io.emit("bookingActivated", {
-                    type: 'bookingActivated',
-                    bookingId: booking._id,
-                    booking: booking
-                });
-            });
-        }
-    } catch (error) {
-        console.error('Error updating scheduled bookings:', error);
-    }
+    // shared with the 30-second timer in services/scheduledSweep.js
+    await sweepScheduledBookings({ force: true });
 }
 // ------------------------------------------------------------------------------------
 // Add this to your backend controller file
@@ -1459,7 +1417,7 @@ exports.getScheduledBookings = async (req, res) => {
         limit = all ? Number.MAX_SAFE_INTEGER : parseInt(limit, 10);
 
         // CRITICAL: Check and update bookings where pickupDate has been reached
-        await updateScheduledBookings();
+        await updateScheduledBookingsThrottled();
 
         // Query specifically for Scheduled bookings
         const query = { status: 'Scheduled' };
@@ -3053,8 +3011,8 @@ exports.getApprovedBookings = async (req, res) => {
         }
 
         // Pagination and sorting by createdAt in descending order
-        const total = await Booking.countDocuments(query);
-       const bookings = await Booking.find(query)
+        const totalQ = Booking.countDocuments(query);
+       const bookingsQ = Booking.find(query)
             .populate('baselocation')
             .populate('showroom')
             .populate({
@@ -3068,7 +3026,8 @@ exports.getApprovedBookings = async (req, res) => {
             .skip(showAll === 'true' ? 0 : (page - 1) * limit)
             .limit(limit) // Use the limited value
             .sort({ createdAt: -1 })
-            .lean(); // **FIX 3: Use lean() for better performance**
+            .lean();
+       const [total, bookings] = await Promise.all([totalQ, bookingsQ]); // count + page together // **FIX 3: Use lean() for better performance**
 
         // **FIX 4: Transform data to ensure serviceType structure**
         const transformedBookings = bookings.map(booking => {
@@ -3183,10 +3142,11 @@ exports.getAllBookingsBasedOnStatus = async (req, res) => {
             query = statusConditions;
         }
 
-        const total = await Booking.countDocuments(query);
+        // count and page at the same time
+        const totalQ = Booking.countDocuments(query);
 
         // PROJECTION: Only select necessary fields to reduce memory usage
-      const bookings = await Booking.find(query)
+      const bookingsQ = Booking.find(query)
     .select('fileNumber whatsappId  mob1 mob2 customerVehicleNumber customerName bookedByModel status totalAmount receivedAmount partialAmount receivedAmountDriver receivedAmountStaff receivedAmountShowroom cashPending partialPayment partialPaymentRemark verified feedbackCheck createdAt driver baselocation showroom serviceType company location dropoffLocation dropoffTime pickupTime')
     .populate('baselocation', 'name')
     .populate('showroom', 'name')
@@ -3197,6 +3157,7 @@ exports.getAllBookingsBasedOnStatus = async (req, res) => {
     .limit(limit)
     .sort({ createdAt: -1 })
             .lean(); // Use lean() for better performance
+        const [total, bookings] = await Promise.all([totalQ, bookingsQ]);
 
         res.status(200).json({
             bookings,

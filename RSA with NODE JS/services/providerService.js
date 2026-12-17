@@ -155,11 +155,14 @@ async function calculateTotalSalary(providerId) {
 }
 // Update financial values in driver side
 async function updateProviderFinancials(providerId, advance = 0) {
-    const netTotalAmount = await calculateNetTotalAmountInHand(providerId);
-    const totalSalary = await calculateTotalSalary(providerId);
+    // independent sums: asked for at the same time
+    const [netTotalAmount, totalSalary, monthlySalary] = await Promise.all([
+        calculateNetTotalAmountInHand(providerId),
+        calculateTotalSalary(providerId),
+        calculateMonthlySalary(providerId),
+    ]);
 
     const balance = calculateBalanceAmount(netTotalAmount, totalSalary) || 0
-    const monthlySalary = await calculateMonthlySalary(providerId);
 
     const finalCashInHand = netTotalAmount + advance
     const updatedDriver = await Provider.findByIdAndUpdate(

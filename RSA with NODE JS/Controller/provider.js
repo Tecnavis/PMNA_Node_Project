@@ -6,6 +6,7 @@ const { sendOtp, verifyOtp } = require('../services/otpService');
 const jwt = require('jsonwebtoken');
 const { phoneVariants } = require('../utils/phone');
 const { updateProviderFinancials } = require('../services/providerService');
+const { backgroundRefresh } = require('../utils/backgroundRefresh');
 const ReceivedDetails = require('../Model/ReceivedDetails'); // Make sure you have this model
 const SettlementTransaction = require('../Model/settlementTransaction'); // Create this if needed
 // Create a new provider
@@ -65,14 +66,9 @@ exports.getAllProviders = async (req, res) => {
 
     const providerIds = providers.map(provider => provider._id);
 
-    await Promise.all(
-      providers.map(provider =>
-        updateProviderFinancials(
-          provider._id,
-          providers.filter(d => String(d._id) === String(provider._id))[0].advance || 0
-        )
-      )
-    );
+    // Totals refreshed in the background (at most every 2 minutes); the list shows the stored
+    // values exactly as before but no longer waits for every provider's recalculation.
+    backgroundRefresh('providerFinancials', providers, (p) => updateProviderFinancials(p._id, p.advance || 0));
 
     // Fetch the last booking status for each driver
     const lastBookings = await Booking.aggregate([

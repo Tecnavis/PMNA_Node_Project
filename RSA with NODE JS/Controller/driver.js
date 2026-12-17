@@ -8,6 +8,8 @@ const Leaves = require('../Model/leaves');
 const Booking = require('../Model/booking');
 const { sendOtp, verifyOtp } = require('../services/otpService');
 const { updateDriverFinancials, updateScheduledBookingsForDriver, updateScheduledBookingsForDrivers } = require('../services/driverService');
+const { backgroundRefresh } = require('../utils/backgroundRefresh');
+const { sweepScheduledBookings } = require('../services/scheduledSweep');
 const Expense = require('../Model/expense'); // Adjust path as needed
 const Advance = require('../Model/advance'); // If you use advances
 const { default: mongoose } = require('mongoose');
@@ -57,6 +59,68 @@ exports.createDriver = async (req, res) => {
   }
 };
 
+
+// Extra info shown next to each driver in the lists: on leave today, and their latest case.
+// Today's leaves and the latest cases are read at the same time, and the "last booking"
+// fields are written back in one background write (only where they changed).
+async function driverListExtras(drivers) {
+  const driverIds = drivers.map((d) => d._id);
+  await sweepScheduledBookings(); // at most every 15 s; also runs on its own timer
+
+  const today = new Date();
+  const startOfDay = new Date(today.setHours(0, 0, 0, 0));
+  const endOfDay = new Date(today.setHours(23, 59, 59, 999));
+
+  const [leaves, lastBookings] = await Promise.all([
+    Leaves.find({ driver: { $in: driverIds }, leaveDate: { $gte: startOfDay, $lt: endOfDay } }).select('driver').lean(),
+    Booking.aggregate([
+      { $match: { driver: { $in: driverIds } } },
+      { $sort: { driver: 1, updatedAt: -1 } },
+      {
+        $group: {
+          _id: '$driver',
+          status: { $first: '$status' },
+          vehicleNumber: { $first: '$vehicleNumber' },
+          serviceType: { $first: '$serviceType' },
+        },
+      },
+      {
+        $lookup: {
+          from: 'servicetypes',
+          localField: 'serviceType',
+          foreignField: '_id',
+          as: 'serviceTypeDetails',
+          pipeline: [{ $project: { serviceName: 1 } }],
+        },
+      },
+      { $unwind: { path: '$serviceTypeDetails', preserveNullAndEmptyArrays: true } },
+      { $addFields: { serviceTypeName: '$serviceTypeDetails.serviceName' } },
+    ]),
+  ]);
+
+  const leaveSet = new Set(leaves.map((l) => l.driver.toString()));
+  const bookingMap = new Map();
+  lastBookings.forEach((b) => {
+    bookingMap.set(b._id.toString(), { status: b.status, vehicleNumber: b.vehicleNumber, serviceTypeName: b.serviceTypeName || null });
+  });
+
+  const ops = [];
+  for (const d of drivers) {
+    const info = bookingMap.get(d._id.toString());
+    if (!info) continue;
+    if (d.lastBookingStatus === info.status && d.lastVehicleNumber === info.vehicleNumber && d.lastServiceType === info.serviceTypeName) continue;
+    ops.push({
+      updateOne: {
+        filter: { _id: d._id },
+        update: { $set: { lastBookingStatus: info.status, lastVehicleNumber: info.vehicleNumber, lastServiceType: info.serviceTypeName } },
+      },
+    });
+  }
+  if (ops.length) Driver.bulkWrite(ops, { ordered: false }).catch((e) => console.error('driver last-booking write:', e.message));
+
+  return { leaveSet, bookingMap };
+}
+
 exports.getDrivers = async (req, res) => {
   try {
     const { serviceTypeId } = req.query;
@@ -71,98 +135,12 @@ exports.getDrivers = async (req, res) => {
     const drivers = await Driver.find(query).populate('vehicle.serviceType').lean();
     const driverIds = drivers.map(driver => driver._id);
 
-    // one update for all drivers (was one full scan per driver)
-    await updateScheduledBookingsForDrivers(driverIds);
+    // Cash-in-hand / salary totals: refreshed in the background (at most every 2 minutes).
+    // The list below shows the stored values, exactly as it did before, but no longer waits
+    // ~13 database queries per driver before answering.
+    backgroundRefresh('driverFinancials', drivers, (d) => updateDriverFinancials(d._id, d.advance || 0));
 
-    // Update financials as before
-    await Promise.all(
-      drivers.map(driver =>
-        updateDriverFinancials(
-          driver._id,
-          drivers.filter(d => String(d._id) === String(driver._id))[0].advance || 0
-        )
-      )
-    );
-
-    const today = new Date();
-    const startOfDay = new Date(today.setHours(0, 0, 0, 0));
-    const endOfDay = new Date(today.setHours(23, 59, 59, 999));
-
-    // Fetch leaves for today
-    const leaves = await Leaves.find({
-      driver: { $in: driverIds },
-      leaveDate: { $gte: startOfDay, $lt: endOfDay }
-    }).lean();
-
-    // Fetch the last booking data with service name only
-    const lastBookings = await Booking.aggregate([
-      { $match: { driver: { $in: driverIds } } },
-      { $project: { driver: 1, status: 1, vehicleNumber: 1, serviceType: 1, updatedAt: 1 } },
-      { $sort: { updatedAt: -1 } },
-      {
-        $group: {
-          _id: "$driver",
-          status: { $first: "$status" },
-          vehicleNumber: { $first: "$vehicleNumber" },
-          serviceType: { $first: "$serviceType" }
-        }
-      },
-      {
-        $lookup: {
-          from: "servicetypes",
-          localField: "serviceType",
-          foreignField: "_id",
-          as: "serviceTypeDetails",
-          pipeline: [
-            {
-              $project: {
-                serviceName: 1 // Only fetch serviceName field
-              }
-            }
-          ]
-        }
-      },
-      {
-        $unwind: {
-          path: "$serviceTypeDetails",
-          preserveNullAndEmptyArrays: true
-        }
-      },
-      {
-        $addFields: {
-          serviceTypeName: "$serviceTypeDetails.serviceName"
-        }
-      }
-    ]);
-
-    // Convert to lookup maps for fast access
-    const leaveSet = new Set(leaves.map(leave => leave.driver.toString()));
-    const bookingMap = new Map();
-    
-    lastBookings.forEach(booking => {
-      bookingMap.set(booking._id.toString(), {
-        status: booking.status,
-        vehicleNumber: booking.vehicleNumber,
-        serviceTypeName: booking.serviceTypeName || null
-      });
-    });
-
-    // Update driver collection with the last booking information
-    await Promise.all(
-      drivers.map(async (driver) => {
-        const bookingInfo = bookingMap.get(driver._id.toString());
-        if (bookingInfo) {
-          // Update driver document with last booking info
-          await Driver.findByIdAndUpdate(driver._id, {
-            $set: {
-              lastBookingStatus: bookingInfo.status,
-              lastVehicleNumber: bookingInfo.vehicleNumber,
-              lastServiceType: bookingInfo.serviceTypeName // Store only service name string
-            }
-          });
-        }
-      })
-    );
+    const { leaveSet, bookingMap } = await driverListExtras(drivers);
 
     // Merge data into driver objects for response
     const updatedDrivers = drivers.map(driver => {
@@ -198,97 +176,8 @@ exports.getDriversBooking = async (req, res) => {
     const drivers = await Driver.find(query).populate('vehicle.serviceType').lean();
     const driverIds = drivers.map(driver => driver._id);
 
-    // one update for all drivers (was one full scan per driver)
-    await updateScheduledBookingsForDrivers(driverIds);
+    const { leaveSet, bookingMap } = await driverListExtras(drivers);
 
-    const today = new Date();
-    const startOfDay = new Date(today.setHours(0, 0, 0, 0));
-    const endOfDay = new Date(today.setHours(23, 59, 59, 999));
-
-    // Fetch leaves for today
-    const leaves = await Leaves.find({
-      driver: { $in: driverIds },
-      leaveDate: { $gte: startOfDay, $lt: endOfDay }
-    }).lean();
-
-    // Fetch the last booking data with service name only
-    const lastBookings = await Booking.aggregate([
-      { $match: { driver: { $in: driverIds } } },
-      { $project: { driver: 1, status: 1, vehicleNumber: 1, serviceType: 1, updatedAt: 1 } },
-      { $sort: { updatedAt: -1 } },
-      {
-        $group: {
-          _id: "$driver",
-          status: { $first: "$status" },
-          vehicleNumber: { $first: "$vehicleNumber" },
-          serviceType: { $first: "$serviceType" }
-        }
-      },
-      {
-        $lookup: {
-          from: "servicetypes",
-          localField: "serviceType",
-          foreignField: "_id",
-          as: "serviceTypeDetails",
-          pipeline: [
-            {
-              $project: {
-                serviceName: 1 // Only fetch serviceName field
-              }
-            }
-          ]
-        }
-      },
-      {
-        $unwind: {
-          path: "$serviceTypeDetails",
-          preserveNullAndEmptyArrays: true
-        }
-      },
-      {
-        $addFields: {
-          serviceTypeName: "$serviceTypeDetails.serviceName"
-        }
-      }
-    ]);
-
-    // Convert to lookup maps for fast access
-    const leaveSet = new Set(leaves.map(leave => leave.driver.toString()));
-    const bookingMap = new Map();
-    
-    lastBookings.forEach(booking => {
-      bookingMap.set(booking._id.toString(), {
-        status: booking.status,
-        vehicleNumber: booking.vehicleNumber,
-        serviceTypeName: booking.serviceTypeName || null
-      });
-    });
-
-   // ✅ Better approach: Bulk update
-const bulkOps = drivers
-  .filter(driver => {
-    const bookingInfo = bookingMap.get(driver._id.toString());
-    return bookingInfo;
-  })
-  .map(driver => {
-    const bookingInfo = bookingMap.get(driver._id.toString());
-    return {
-      updateOne: {
-        filter: { _id: driver._id },
-        update: {
-          $set: {
-            lastBookingStatus: bookingInfo.status,
-            lastVehicleNumber: bookingInfo.vehicleNumber,
-            lastServiceType: bookingInfo.serviceTypeName
-          }
-        }
-      }
-    };
-  });
-
-if (bulkOps.length > 0) {
-  await Driver.bulkWrite(bulkOps);
-}
     // Merge data into driver objects for response
     const updatedDrivers = drivers.map(driver => {
       const bookingInfo = bookingMap.get(driver._id.toString());

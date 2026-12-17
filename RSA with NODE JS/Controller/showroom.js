@@ -11,7 +11,7 @@ const asyncErrorHandler = require('../Middileware/asyncErrorHandler');
 const { StatusCodes } = require('http-status-codes');
 const LoggerFactory = require('../utils/logger/LoggerFactory');
 const { setVerifiedShowroomsThisMonth } = require('../services/showroomService');
-const { updateShowroomFinancials } = require('../services/serviceCenterService');
+const { updateShowroomFinancials, withFreshCashInHand } = require('../services/serviceCenterService');
 
 // Add this helper function at the top
 function generateUniqueShowroomId(name, district) {
@@ -189,23 +189,10 @@ exports.getShowrooms = async (req, res) => {
     });
     routeLogger.info('Fetching showrooms...');
 
-    const showrooms = await Showroom.find().populate('showroomId');
-    
-    // Update financials for each showroom
-    const updatePromises = showrooms.map(async (showroom) => {
-      try {
-        await updateShowroomFinancials(showroom._id);
-        routeLogger.debug(`Updated financials for showroom: ${showroom._id}`);
-      } catch (error) {
-        routeLogger.error(`Failed to update financials for showroom ${showroom._id}:`, error);
-        // Don't throw here to avoid breaking the whole request
-      }
-    });
-    
-    // Wait for all financial updates to complete
-    await Promise.all(updatePromises);
-    
-    routeLogger.info({ ShowroomCount: showrooms.length }, 'Showrooms fetched and financials updated successfully.');
+    // All showrooms + every showroom's cash in hand: one query each, at the same time
+    // (was: two queries per showroom, which made the booking form's list slow to load).
+    const showrooms = await withFreshCashInHand(await Showroom.find().populate('showroomId').lean(), null);
+    routeLogger.info({ ShowroomCount: showrooms.length }, 'Showrooms fetched.');
 
     return res.status(200).json(showrooms);
 
@@ -264,41 +251,26 @@ exports.getPaginatedShowrooms = async (req, res) => {
       query.$and = [{ $or: [{ addedBy: { $ne: null } }, { assignedExecutive: { $ne: null } }] }];
     }
 
-    const totalCount = await Showroom.countDocuments(query);
+    const [totalCount, showrooms] = await Promise.all([
+      Showroom.countDocuments(query),
+      Showroom.find(query).populate('showroomId').skip(skip).limit(limit).lean(),
+    ]);
 
-    const showrooms = await Showroom.find(query)
-      .populate('showroomId')
-      .skip(skip)
-      .limit(limit);
+    // bookings count for the whole page in one query (was one query per showroom)
+    const ids = showrooms.map((s) => s._id);
+    const [countRows, verified, fresh] = await Promise.all([
+      Booking.aggregate([{ $match: { showroom: { $in: ids } } }, { $group: { _id: '$showroom', n: { $sum: 1 } } }]),
+      setVerifiedShowroomsThisMonth(showrooms),
+      withFreshCashInHand(showrooms),
+    ]);
+    const counts = new Map(countRows.map((r) => [String(r._id), r.n]));
+    const cash = new Map(fresh.map((s) => [String(s._id), s.cashInHand]));
+    const developedShowrooms = verified.map((s) => ({
+      ...s,
+      bookingsCount: counts.get(String(s._id)) || 0,
+      cashInHand: cash.get(String(s._id)) ?? s.cashInHand,
+    }));
 
-    // Get bookings count for each showroom
-    const showroomsWithBookingsCount = await Promise.all(
-      showrooms.map(async (showroom) => {
-        const bookingsCount = await Booking.countDocuments({ 
-          showroom: showroom._id 
-        });
-        
-        // Convert to plain object and add bookingsCount
-        const showroomObj = showroom.toObject();
-        showroomObj.bookingsCount = bookingsCount;
-        
-        return showroomObj;
-      })
-    );
-
-    const developedShowrooms = await setVerifiedShowroomsThisMonth(showroomsWithBookingsCount);
-    
-    // Update financials for each showroom
-    const updatePromises = developedShowrooms.map(async (showroom) => {
-      try {
-        await updateShowroomFinancials(showroom._id);
-      } catch (error) {
-        console.error(`Failed to update financials for showroom ${showroom._id}:`, error);
-      }
-    });
-    
-    await Promise.all(updatePromises);
-    
     return res.status(200).json({
       success: true,
       message: "Showroom retrieved successfully.",
@@ -336,13 +308,14 @@ exports.getShowroomBookingStats = async (req, res) => {
     const twoMonthsAgo = new Date();
     twoMonthsAgo.setMonth(twoMonthsAgo.getMonth() - 2);
 
-    const totalCount = await Showroom.countDocuments(query);
+    const totalCountQ = Showroom.countDocuments(query);
 
-    const showrooms = await Showroom.find(query)
+    const showroomsQ = Showroom.find(query)
           .select('name showroomId image phone') // Add phone here
 
       .skip(skip)
       .limit(limit);
+    const [totalCount, showrooms] = await Promise.all([totalCountQ, showroomsQ]); // count + page together
 
     const showroomsWithStats = await Promise.all(
       showrooms.map(async (showroom) => {
@@ -352,18 +325,19 @@ exports.getShowroomBookingStats = async (req, res) => {
         });
 
         // Last 2 months bookings count
-        const lastTwoMonthsBookings = await Booking.countDocuments({
+        const lastTwoMonthsBookingsQ = Booking.countDocuments({
           showroom: showroom._id,
           createdAt: { $gte: twoMonthsAgo }
         });
 
         // Get vehicle numbers (limited to 50 for performance)
-        const recentBookings = await Booking.find(
+        const recentBookingsQ = Booking.find(
           { showroom: showroom._id },
           { customerVehicleNumber: 1, _id: 0 }
         )
         .sort({ createdAt: -1 })
         .limit(50);
+        const [lastTwoMonthsBookings, recentBookings] = await Promise.all([lastTwoMonthsBookingsQ, recentBookingsQ]); // count + page together
 
         const vehicleNumbers = recentBookings
           .map(booking => booking.customerVehicleNumber)
@@ -417,17 +391,7 @@ exports.filterGetShowrooms = async (req, res) => {
         ]
       };
     }
-    const showrooms = await Showroom.find(filter);
-    // Update financials for each showroom
-    const updatePromises = showrooms.map(async (showroom) => {
-      try {
-        await updateShowroomFinancials(showroom._id);
-      } catch (error) {
-        console.error(`Failed to update financials for showroom ${showroom._id}:`, error);
-      }
-    });
-    
-    await Promise.all(updatePromises);
+    const showrooms = await withFreshCashInHand(await Showroom.find(filter).lean());
     res.json(showrooms);
   } catch (error) {
     res.status(500).json({ error: error.message });

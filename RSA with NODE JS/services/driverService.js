@@ -450,12 +450,8 @@ async function updateScheduledBookingsForDrivers(driverIds = []) {
 // Update financial values in driver side
 async function updateDriverFinancials(driverId, advance = 0) {
     try {
-        // FIRST: Check and update any scheduled bookings for this driver
-        const updatedBookingsCount = await updateScheduledBookingsForDriver(driverId);
-        
-        if (updatedBookingsCount > 0) {
-            console.log(`Updated ${updatedBookingsCount} scheduled bookings before financial calculation`);
-        }
+        // (No scheduled-case check here any more: the totals below only count completed cases,
+        // and due scheduled cases are moved by services/scheduledSweep.js every 30 s.)
     // all independent sums, asked for at the same time (was one after another)
     const [netTotalAmount, totalSalary, totalExpense, expense, dieselExpense, monthlySalary, monthlyAdvance] = await Promise.all([
         calculateNetTotalAmountInHand(driverId),
