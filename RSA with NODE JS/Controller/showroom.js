@@ -191,7 +191,7 @@ exports.getShowrooms = async (req, res) => {
 
     // All showrooms + every showroom's cash in hand: one query each, at the same time
     // (was: two queries per showroom, which made the booking form's list slow to load).
-    const showrooms = await withFreshCashInHand(await Showroom.find().populate('showroomId').lean(), null);
+    const showrooms = await withFreshCashInHand(await Showroom.find().populate('showroomId'), null);
     routeLogger.info({ ShowroomCount: showrooms.length }, 'Showrooms fetched.');
 
     return res.status(200).json(showrooms);
@@ -253,7 +253,7 @@ exports.getPaginatedShowrooms = async (req, res) => {
 
     const [totalCount, showrooms] = await Promise.all([
       Showroom.countDocuments(query),
-      Showroom.find(query).populate('showroomId').skip(skip).limit(limit).lean(),
+      Showroom.find(query).populate('showroomId').skip(skip).limit(limit),
     ]);
 
     // bookings count for the whole page in one query (was one query per showroom)
@@ -391,7 +391,7 @@ exports.filterGetShowrooms = async (req, res) => {
         ]
       };
     }
-    const showrooms = await withFreshCashInHand(await Showroom.find(filter).lean());
+    const showrooms = await withFreshCashInHand(await Showroom.find(filter));
     res.json(showrooms);
   } catch (error) {
     res.status(500).json({ error: error.message });

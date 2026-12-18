@@ -474,7 +474,7 @@ const AddBookingWithoutAuth: React.FC = () => {
         value: showroom._id,
         label: showroom.name.charAt(0).toUpperCase() + showroom.name.slice(1),
         latitudeAndLongitude: showroom.latitudeAndLongitude,
-        insurenceAmount: showroom.services.bodyShop.amount,
+        insurenceAmount: showroom.services?.bodyShop?.amount,
         name: showroom.name,
     }));
 

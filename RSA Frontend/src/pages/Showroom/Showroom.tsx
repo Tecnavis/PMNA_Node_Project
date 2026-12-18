@@ -188,11 +188,11 @@ const Showroom: React.FC = () => {
             State: showroom.state,
             District: showroom.district,
             Image: showroom.image,
-            ServiceCenter_Selected: showroom.services.serviceCenter.selected,
-            ServiceCenter_Amount: showroom.services.serviceCenter.amount,
-            BodyShop_Selected: showroom.services.bodyShop.selected,
-            BodyShop_Amount: showroom.services.bodyShop.amount,
-            Showroom_Selected: showroom.services.showroom.selected,
+            ServiceCenter_Selected: showroom.services?.serviceCenter?.selected,
+            ServiceCenter_Amount: showroom.services?.serviceCenter?.amount,
+            BodyShop_Selected: showroom.services?.bodyShop?.selected,
+            BodyShop_Amount: showroom.services?.bodyShop?.amount,
+            Showroom_Selected: showroom.services?.showroom?.selected,
         }));
 
         // Create a worksheet and workbook

@@ -501,8 +501,9 @@ const fallbackFilterProviders = useCallback((serviceTypeId: string) => {
     const fetchShowroom = async () => {
         try {
             const response = await axios.get(`${backendUrl}/showroom`);
-            response.data.push(DUMMY_SHOWROOM)
-            setShowrooms(response.data);
+            const list = Array.isArray(response.data) ? response.data : [];
+            list.push(DUMMY_SHOWROOM);
+            setShowrooms(list);
         } catch (error) {
             console.error('Error fetching showrooms:', error);
         }
@@ -864,14 +865,17 @@ const fallbackFilterProviders = useCallback((serviceTypeId: string) => {
     };
 
     // handling showroom
-    const showroomOptions = showrooms.map((showroom) => ({
-        value: showroom?._id,
-        points: showroom.rewardPoints,
-        label: showroom.name.charAt(0).toUpperCase() + showroom.name.slice(1),
-        latitudeAndLongitude: showroom?.latitudeAndLongitude,
-        insurenceAmount: showroom.services.bodyShop.amount,
-        name: showroom.name,
-    }));
+    // (safe against showrooms saved without some fields, so one old record can't empty the list)
+    const showroomOptions = showrooms
+        .filter((showroom: any) => showroom && showroom._id && showroom.name)
+        .map((showroom: any) => ({
+            value: showroom._id,
+            points: showroom.rewardPoints ?? 0,
+            label: String(showroom.name).charAt(0).toUpperCase() + String(showroom.name).slice(1),
+            latitudeAndLongitude: showroom.latitudeAndLongitude,
+            insurenceAmount: showroom.services?.bodyShop?.amount ?? null,
+            name: showroom.name,
+        }));
 
     showroomOptions.unshift({
         value: 'Lifting', label: 'Lifting',
