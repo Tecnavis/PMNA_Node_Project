@@ -93,7 +93,10 @@ async function saveCashInHand(showrooms, amounts) {
             ops.push({ updateOne: { filter: { _id: sh._id }, update: { $set: { cashInHand: value } } } });
         }
     }
-    if (ops.length) await Showroom.bulkWrite(ops, { ordered: false });
+    if (ops.length) {
+        await Showroom.bulkWrite(ops, { ordered: false });
+        require('./showroomListCache').clearShowroomListCache();
+    }
     return ops.length;
 }
 

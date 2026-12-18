@@ -12,6 +12,7 @@ const { StatusCodes } = require('http-status-codes');
 const LoggerFactory = require('../utils/logger/LoggerFactory');
 const { setVerifiedShowroomsThisMonth } = require('../services/showroomService');
 const { updateShowroomFinancials, withFreshCashInHand, refreshShowroomCashInBackground } = require('../services/serviceCenterService');
+const { getShowroomList } = require('../services/showroomListCache');
 
 // Add this helper function at the top
 function generateUniqueShowroomId(name, district) {
@@ -181,24 +182,16 @@ exports.generateStaffLink = async (req, res) => {
 };
 
 // Get all showrooms
-// Fields the pages that use the full list need (booking form, rewards, showroom payment report).
-// Big or private fields (description, image, links, QR data, login details) are left out, so
-// the list stays small and fast however many showrooms there are.
-const SHOWROOM_LIST_FIELDS =
-  'name showroomId location district state latitudeAndLongitude phone mobile helpline ' +
-  'rewardPoints bookingPoints bookingPointsForStaff cashInHand services addedBy assignedExecutive createdAt updatedAt';
-
 exports.getShowrooms = async (req, res) => {
   const routeLogger = LoggerFactory.createChildLogger({
     route: '/showroom',
     handler: 'getShowrooms',
   });
   try {
-    // Send the list straight away; cash-in-hand totals are refreshed in the background
-    // (at most every 2 minutes).
-    const showrooms = await Showroom.find().select(SHOWROOM_LIST_FIELDS).maxTimeMS(20000);
+    // From the small list index + a 60-second memory cache (services/showroomListCache.js).
+    // Cash-in-hand totals are refreshed in the background (at most every 2 minutes).
+    const showrooms = await getShowroomList();
     refreshShowroomCashInBackground(showrooms);
-    routeLogger.info({ ShowroomCount: showrooms.length }, 'Showrooms fetched.');
     return res.status(200).json(showrooms);
   } catch (error) {
     routeLogger.error({ err: error.message }, 'Error fetching showrooms');
@@ -835,14 +828,8 @@ exports.showroomStaffSignup = async (req, res) => {
 // GET /showroom/public-list — names and places for the sign-up screen (no login needed, no phone numbers)
 exports.publicShowroomList = async (req, res) => {
   try {
-    // only the small fields are read, then sorted here (the database refuses to sort the
-    // full records in memory once they add up to more than 32 MB)
-    const list = await Showroom.find({})
-      .select('name location district state')
-      .limit(3000)
-      .lean()
-      .maxTimeMS(20000);
-    list.sort((x, y) => String(x.name || '').localeCompare(String(y.name || '')));
+    // same small cached list as the booking form (never opens the full records)
+    const list = await getShowroomList();
     res.set('Cache-Control', 'public, max-age=600');
     return res.status(200).json({
       success: true,
