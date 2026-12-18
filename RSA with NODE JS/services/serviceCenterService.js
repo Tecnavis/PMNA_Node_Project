@@ -105,7 +105,7 @@ async function withFreshCashInHand(showrooms, ids = undefined) {
     try {
         const list = showrooms.map((s) => (s && typeof s.toObject === 'function' ? s.toObject() : s));
         if (!list.length) return list;
-        const amounts = await cashInHandForShowrooms(ids === undefined ? list.map((s) => s._id) : ids);
+        const amounts = await cashInHandForShowrooms(ids ? ids : list.map((s) => s._id));
         saveCashInHand(list, amounts).catch((e) => console.error('saveCashInHand:', e.message));
         return list.map((s) => ({ ...s, cashInHand: amounts.get(String(s._id)) || 0 }));
     } catch (e) {
@@ -114,7 +114,23 @@ async function withFreshCashInHand(showrooms, ids = undefined) {
     }
 }
 
+// For the full showroom list: update the stored totals in the background (never makes the
+// page wait). Runs at most every 2 minutes; matches by showroom id so the database index is used.
+let lastCashRefresh = 0;
+let cashRefreshRunning = false;
+function refreshShowroomCashInBackground(showrooms) {
+    if (cashRefreshRunning || Date.now() - lastCashRefresh < 120000 || !showrooms?.length) return;
+    lastCashRefresh = Date.now();
+    cashRefreshRunning = true;
+    const list = showrooms.map((s) => ({ _id: s._id, cashInHand: s.cashInHand }));
+    cashInHandForShowrooms(list.map((s) => s._id))
+        .then((amounts) => saveCashInHand(list, amounts))
+        .catch((e) => console.error('refreshShowroomCashInBackground:', e.message))
+        .finally(() => { cashRefreshRunning = false; });
+}
+
 module.exports = {
+    refreshShowroomCashInBackground,
     calculateNetTotalAmountInHandShowroom,
     updateShowroomFinancials,
     cashInHandForShowrooms,

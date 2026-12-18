@@ -11,7 +11,7 @@ const asyncErrorHandler = require('../Middileware/asyncErrorHandler');
 const { StatusCodes } = require('http-status-codes');
 const LoggerFactory = require('../utils/logger/LoggerFactory');
 const { setVerifiedShowroomsThisMonth } = require('../services/showroomService');
-const { updateShowroomFinancials, withFreshCashInHand } = require('../services/serviceCenterService');
+const { updateShowroomFinancials, withFreshCashInHand, refreshShowroomCashInBackground } = require('../services/serviceCenterService');
 
 // Add this helper function at the top
 function generateUniqueShowroomId(name, district) {
@@ -191,7 +191,10 @@ exports.getShowrooms = async (req, res) => {
 
     // All showrooms + every showroom's cash in hand: one query each, at the same time
     // (was: two queries per showroom, which made the booking form's list slow to load).
-    const showrooms = await withFreshCashInHand(await Showroom.find().populate('showroomId'), null);
+    // Send the list straight away (the booking form only needs names). The cash-in-hand totals
+    // are refreshed in the background, at most every 2 minutes, using the showroom index.
+    const showrooms = await Showroom.find().populate('showroomId');
+    refreshShowroomCashInBackground(showrooms);
     routeLogger.info({ ShowroomCount: showrooms.length }, 'Showrooms fetched.');
 
     return res.status(200).json(showrooms);
