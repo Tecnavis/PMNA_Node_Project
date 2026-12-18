@@ -181,31 +181,31 @@ exports.generateStaffLink = async (req, res) => {
 };
 
 // Get all showrooms
-exports.getShowrooms = async (req, res) => {
-  try {
-    const routeLogger = LoggerFactory.createChildLogger({
-      route: '/showroom',
-      handler: 'getShowrooms',
-    });
-    routeLogger.info('Fetching showrooms...');
+// Fields the pages that use the full list need (booking form, rewards, showroom payment report).
+// Big or private fields (description, image, links, QR data, login details) are left out, so
+// the list stays small and fast however many showrooms there are.
+const SHOWROOM_LIST_FIELDS =
+  'name showroomId location district state latitudeAndLongitude phone mobile helpline ' +
+  'rewardPoints bookingPoints bookingPointsForStaff cashInHand services addedBy assignedExecutive createdAt updatedAt';
 
-    // All showrooms + every showroom's cash in hand: one query each, at the same time
-    // (was: two queries per showroom, which made the booking form's list slow to load).
-    // Send the list straight away (the booking form only needs names). The cash-in-hand totals
-    // are refreshed in the background, at most every 2 minutes, using the showroom index.
-    const showrooms = await Showroom.find().populate('showroomId');
+exports.getShowrooms = async (req, res) => {
+  const routeLogger = LoggerFactory.createChildLogger({
+    route: '/showroom',
+    handler: 'getShowrooms',
+  });
+  try {
+    // Send the list straight away; cash-in-hand totals are refreshed in the background
+    // (at most every 2 minutes).
+    const showrooms = await Showroom.find().select(SHOWROOM_LIST_FIELDS).maxTimeMS(20000);
     refreshShowroomCashInBackground(showrooms);
     routeLogger.info({ ShowroomCount: showrooms.length }, 'Showrooms fetched.');
-
     return res.status(200).json(showrooms);
-
   } catch (error) {
-    routeLogger.error('Error fetching showrooms:', error);
-    res.status(500).json({ message: error.message });
+    routeLogger.error({ err: error.message }, 'Error fetching showrooms');
+    return res.status(500).json({ message: error.message });
   }
 };
 
-// get showroom by id 
 exports.getShowroomById = async (req, res) => {
   try {
     const showroom = await Showroom.findById(req.params.id);
@@ -835,11 +835,14 @@ exports.showroomStaffSignup = async (req, res) => {
 // GET /showroom/public-list — names and places for the sign-up screen (no login needed, no phone numbers)
 exports.publicShowroomList = async (req, res) => {
   try {
+    // only the small fields are read, then sorted here (the database refuses to sort the
+    // full records in memory once they add up to more than 32 MB)
     const list = await Showroom.find({})
       .select('name location district state')
-      .sort({ name: 1 })
       .limit(3000)
-      .lean();
+      .lean()
+      .maxTimeMS(20000);
+    list.sort((x, y) => String(x.name || '').localeCompare(String(y.name || '')));
     res.set('Cache-Control', 'public, max-age=600');
     return res.status(200).json({
       success: true,

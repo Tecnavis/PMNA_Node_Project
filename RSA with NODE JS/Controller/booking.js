@@ -192,7 +192,7 @@ if (newBooking.isWhatsappBooking) {
         });
     } catch (error) {
 
-        routeLogger.error({
+        (typeof routeLogger !== 'undefined' ? routeLogger : console).error({
             fileNumber: bookingData.fileNumber,
             doneBy: req.user || 'unknown'
         }, 'New Booking created failed.');
@@ -2084,7 +2084,7 @@ exports.addPickupImages = async (req, res) => {
         console.error('Error in addPickupImages:', error);
         
         // Log detailed error information
-        routeLogger.error({
+        (typeof routeLogger !== 'undefined' ? routeLogger : console).error({
             error: error.message,
             stack: error.stack,
             bookingId: id,
