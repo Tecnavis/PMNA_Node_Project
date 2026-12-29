@@ -1,6 +1,7 @@
 import { lazy } from 'react';
 import AttendanceRoute from '../pages/Attendance/Index';
 const Redeems = lazy(() => import('../pages/Rewards/Redeems'))
+const IntakeCases = lazy(() => import('../pages/Intake/IntakeCases'))
 const TransactionList = lazy(() => import('../pages/SalaryTransaction'))
 const DriverTransactionList = lazy(() => import('../pages/SalaryTransactionDetails'))
 const SettlementTransaction = lazy(() => import('../pages/SettlementTransaction/SettlementTransaction'))
@@ -443,6 +444,10 @@ const routes = [
     {
         path: '/redeems',
         element: <Redeems />,
+    },
+    {
+        path: '/whatsapp-cases',
+        element: <IntakeCases />,
     },
     {
         path: '/Status',

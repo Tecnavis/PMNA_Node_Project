@@ -13,6 +13,8 @@ const any = (...parts) => new RegExp(`^/(${parts.join('|')})(/.*)?/?$`);
 /** [methods, path regex, permission key] — first match wins */
 const RULES = [
     [['POST'], /^\/booking\/?$/, 'booking.create'],
+    [['POST'], new RegExp(`^/intake/${ID}/book/?$`), 'booking.create'],
+    [['POST', 'PUT', 'DELETE'], /^\/intake\/(rules|settings)(\/.*)?$/, 'masterdata.manage'],
     [['PATCH'], new RegExp(`^/booking/cancel/${ID}/?$`), 'booking.cancel'],
     [['PATCH', 'PUT'], new RegExp(`^/booking/(verifybooking|update-approve|postfeedback)/${ID}/?$`), 'booking.verify'],
     [['PATCH'], new RegExp(`^/booking/accountantverify/${ID}/?$`), 'booking.accountVerify'],

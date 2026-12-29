@@ -68,6 +68,8 @@ const Index = () => {
     const [approvals, setApprovals] = useState<ApprovalsData | null>(null);
     // reward redemption requests waiting for the office (dashboard alert)
     const [rewardAlert, setRewardAlert] = useState<{ pending: number; toSend: number } | null>(null);
+    // company WhatsApp cases waiting for the office to approve
+    const [intakeCount, setIntakeCount] = useState(0);
     const [live, setLive] = useState<LiveData | null>(null);
     const [today, setToday] = useState<SummaryData | null>(null);
     const [trend, setTrend] = useState<TrendPoint[]>([]);
@@ -161,6 +163,9 @@ const Index = () => {
         axios.get(`${BASE_URL}/reward/pending-count`, { timeout: 15000 })
             .then((r) => setRewardAlert({ pending: Number(r.data?.pending) || 0, toSend: Number(r.data?.toSend) || 0 }))
             .catch(() => setRewardAlert(null)); // no access or offline: just hide the alert
+        axios.get(`${BASE_URL}/intake/pending-count`, { timeout: 15000 })
+            .then((r) => setIntakeCount(Number(r.data?.count) || 0))
+            .catch(() => setIntakeCount(0));
         if (b.status === 'fulfilled') setBoard(b.value);
         if (a.status === 'fulfilled') setApprovals(a.value);
         if (l.status === 'fulfilled') setLive(l.value);
@@ -266,6 +271,19 @@ const Index = () => {
                     <p className="text-sm text-[#5d6375] dark:text-white-dark">Here's what needs your attention across today's operation.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                    {intakeCount > 0 && (
+                        <Link
+                            to="/whatsapp-cases"
+                            title="Company cases from WhatsApp waiting for approval"
+                            className="flex items-center gap-2 rounded-full bg-success/15 px-3 py-2 text-sm font-semibold text-[#111318] hover:bg-success/25 dark:text-white"
+                        >
+                            <span className="relative flex h-2.5 w-2.5">
+                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />
+                                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-success" />
+                            </span>
+                            {intakeCount} WhatsApp case{intakeCount === 1 ? '' : 's'} to approve
+                        </Link>
+                    )}
                     {rewardAlert && rewardAlert.pending + rewardAlert.toSend > 0 && (
                         <Link
                             to="/redeems"

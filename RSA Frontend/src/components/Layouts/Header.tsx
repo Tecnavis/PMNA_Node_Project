@@ -28,6 +28,7 @@ import Select from 'react-select';
 import { IconAt } from '@tabler/icons-react';
 import { BarChart3, CalendarClock, CheckCircleIcon, QrCodeIcon } from 'lucide-react';
 import BookingDashboard from '../../pages/Bookings/BookingChart';
+import IntakeAlert from '../IntakeAlert';
 import toast from 'react-hot-toast';
 import { getAdminQrApi, updateQrApi } from '../../services/adminService';
 import ReusableModal from '../modal';
@@ -268,6 +269,7 @@ const Header = () => {
 
     return (
         <header className={`z-40 ${themeConfig.semidark && themeConfig.menu === 'horizontal' ? 'dark' : ''}`}>
+            <IntakeAlert />
             <div className="shadow-sm">
                 <div className="relative bg-white flex w-full items-center px-5 py-2.5 dark:bg-black">
                     <div className="horizontal-logo flex lg:hidden justify-between items-center ltr:mr-2 rtl:ml-2">

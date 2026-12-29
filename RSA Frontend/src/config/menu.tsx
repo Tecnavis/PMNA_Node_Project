@@ -5,7 +5,7 @@ import { MdLocalGasStation, MdShareLocation } from 'react-icons/md';
 import { PiBuildingApartmentBold, PiBuildingApartmentLight } from 'react-icons/pi';
 import { BsCashStack } from 'react-icons/bs';
 import { ImUserTie } from 'react-icons/im';
-import { CalendarClock, Images, RadioTower, BellRing, ListChecks, ShieldCheck } from 'lucide-react';
+import { CalendarClock, Images, RadioTower, BellRing, ListChecks, ShieldCheck, MessageSquareText } from 'lucide-react';
 import IconMenuDashboard from '../components/Icon/Menu/IconMenuDashboard';
 import IconMenuCalendar from '../components/Icon/Menu/IconMenuCalendar';
 import IconMenuUsers from '../components/Icon/Menu/IconMenuUsers';
@@ -43,6 +43,7 @@ export const MENU: MenuEntry[] = [
         children: [
             { path: '/bookings', label: 'Bookings', def: all },
             { path: '/add-booking', label: 'Add Bookings', def: all },
+            { path: '/whatsapp-cases', label: 'WhatsApp cases', def: all },
             { path: '/completedbookings', label: 'Driver Completed Bookings', def: except(ROLES.CASHIER) },
             { path: '/approvedbookings', label: 'Service Details', def: only(ROLES.ADMIN, ROLES.SECONDARY_ADMIN, ROLES.VERIFIER, ROLES.accountant, ROLES.Manager) },
         ],

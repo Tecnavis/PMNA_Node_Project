@@ -29,6 +29,7 @@ var settlementTransactionRouter = require('./routes/settlementTransaction');
 const archiveRouter = require('./routes/archive');
 
 var rewardRouter = require('./routes/reward');
+var intakeRouter = require('./routes/intake'); // WhatsApp case intake (company cases -> bookings)
 var bookingRouter = require('./routes/booking');
 var feedbackRouter = require('./routes/feedback')
 var vehicleRouter = require('./routes/vehicle')
@@ -284,6 +285,7 @@ app.use('/settlementTransaction', settlementTransactionRouter);
 app.use('/archive', archiveRouter);
 
 app.use('/reward', rewardRouter);
+app.use('/intake', intakeRouter);
 app.use('/leaves', leavesRouter);
 app.use('/feedback', feedbackRouter);
 app.use('/vehicle', vehicleRouter);
