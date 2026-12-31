@@ -10,6 +10,7 @@ import { formatToInputDate } from '../../utils/dateUtils';
 import { CLOUD_IMAGE } from '../../constants/status';
 import { updateVehicleServiceKm } from '../../services';
 import { getImageUrl } from '../../utils/imageUrl';
+import DateInput from '../../components/ui/DateInput';
 
 const backendUrl = import.meta.env.VITE_BACKEND_URL;
 
@@ -302,11 +303,10 @@ const AddVehicleCompliance: React.FC<AddVehicleComplianceType> = ({ open, handle
                         <label htmlFor="taxExpiryDate" style={{ color: '#afafaf' }}>
                             Tax Expiry Date :
                         </label>
-                        <input
+                        <DateInput
                             id="taxExpiryDate"
                             defaultValue={formatToInputDate(taxExpiryDate)}
                             onChange={(e) => setTaxExpiryDate(e.target.value)}
-                            type="date"
                             className={`${styles.formInput} form-input`}
                         />
                         {formSubmitted && errors.taxExpiryDate && <span className="text-red-500 text-xs">{errors.taxExpiryDate}</span>}
@@ -315,11 +315,10 @@ const AddVehicleCompliance: React.FC<AddVehicleComplianceType> = ({ open, handle
                         <label htmlFor="insuranceExpiryDate" style={{ color: '#afafaf' }}>
                             Insurance Expiry Date :
                         </label>
-                        <input
+                        <DateInput
                             id="insuranceExpiryDate"
                             defaultValue={formatToInputDate(insuranceExpiryDate)}
                             onChange={(e) => setInsuranceExpiryDate(e.target.value)}
-                            type="date"
                             className={`${styles.formInput} form-input`}
                         />
                         {formSubmitted && errors.insuranceExpiryDate && <span className="text-red-500 text-xs">{errors.insuranceExpiryDate}</span>}
@@ -328,11 +327,10 @@ const AddVehicleCompliance: React.FC<AddVehicleComplianceType> = ({ open, handle
                         <label htmlFor="pllutionExpiryDate" style={{ color: '#afafaf' }}>
                             Pllution Expiry Date :
                         </label>
-                        <input
+                        <DateInput
                             id="pllutionExpiryDate"
                             defaultValue={formatToInputDate(pollutionExpiryDate)}
                             onChange={(e) => setPollutionExpiryDate(e.target.value)}
-                            type="date"
                             className={`${styles.formInput} form-input`}
                         />
                         {formSubmitted && errors.pollutionExpiryDate && <span className="text-red-500 text-xs">{errors.pollutionExpiryDate}</span>}
@@ -341,11 +339,10 @@ const AddVehicleCompliance: React.FC<AddVehicleComplianceType> = ({ open, handle
                         <label htmlFor="pllutionExpiryDate" style={{ color: '#afafaf' }}>
                             Permit Expiry Date :
                         </label>
-                        <input
+                        <DateInput
                             id="permitExpiryDate"
                             defaultValue={formatToInputDate(permitExpiryDate)}
                             onChange={(e) => setPermitExpiryDate(e.target.value)}
-                            type="date"
                             className={`${styles.formInput} form-input`}
                         />
                         {formSubmitted && errors.permitExpiryDate && <span className="text-red-500 text-xs">{errors.permitExpiryDate}</span>}
@@ -354,11 +351,10 @@ const AddVehicleCompliance: React.FC<AddVehicleComplianceType> = ({ open, handle
                         <label htmlFor="emiExpiryDate" style={{ color: '#afafaf' }}>
                             EMI Expiry Date :
                         </label>
-                        <input
+                        <DateInput
                             id="emiExpiryDate"
                             defaultValue={formatToInputDate(emiExpiryDate)}
                             onChange={(e) => setEmiExpiryDate(e.target.value)}
-                            type="date"
                             className={`${styles.formInput} form-input`}
                         />
                         {formSubmitted && errors.emiExpiryDate && <span className="text-red-500 text-xs">{errors.emiExpiryDate}</span>}

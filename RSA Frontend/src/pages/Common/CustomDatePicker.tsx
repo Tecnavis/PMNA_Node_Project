@@ -55,11 +55,7 @@ const CustomDatePicker: React.FC<CustomDatePickerProps> = ({
 
   // Format date for display
   const formatDate = (date: Date): string => {
-    return date.toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    });
+    return date.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
   };
 
   // Format date for input (YYYY-MM-DD)

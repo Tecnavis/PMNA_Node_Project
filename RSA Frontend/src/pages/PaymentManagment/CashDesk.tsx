@@ -34,6 +34,11 @@ type Props = {
     setRemark: (v: string) => void;
     isSubmitting: boolean;
     onSubmit: () => void;
+    // separate advance form (shown when types include 'advance')
+    advanceRemark?: string;
+    setAdvanceRemark?: (v: string) => void;
+    onSubmitAdvance?: () => void;
+    isSubmittingAdvance?: boolean;
     // history
     tabs: HistoryTab[];
     tabIndex: number;
@@ -46,7 +51,7 @@ type Props = {
 const CashDesk: React.FC<Props> = (p) => {
     const [partyFilter, setPartyFilter] = useState('');
     const party = p.parties.find((x) => x._id === p.selectedId);
-    const isAdvance = p.selectedType === 'advance';
+    const hasAdvance = p.types.some((t) => t.value === 'advance');
     const visibleParties = useMemo(() => {
         const q = partyFilter.trim().toLowerCase();
         const list = q ? p.parties.filter((x) => (x.name || '').toLowerCase().includes(q) || (x.phone || '').includes(q)) : p.parties;
@@ -115,13 +120,49 @@ const CashDesk: React.FC<Props> = (p) => {
                                 </div>
                             )}
 
-                            {p.types.length > 1 && (
-                                <Field label="What are you recording?">
-                                    <SegTabs tabs={p.types.map((t) => ({ key: t.value, label: t.label }))} value={p.selectedType} onChange={(k) => p.onType(String(k))} />
-                                </Field>
-                            )}
+                        </div>
+                    </Section>
 
-                            {isAdvance ? (
+                    {/* ---- cash collection ---- */}
+                    <Section title="Cash collection" className="mt-4">
+                        <div className="space-y-3">
+                            <Field label="Amount received (₹)" hint={p.validationError ? <span className="text-danger">{p.validationError}</span> : undefined}>
+                                <input
+                                    type="number"
+                                    min={0}
+                                    inputMode="numeric"
+                                    className={`form-input ${p.validationError ? 'border-danger' : ''}`}
+                                    value={p.receivedAmount}
+                                    onChange={(e) => p.setReceivedAmount(e.target.value)}
+                                    disabled={!p.selectedId}
+                                    placeholder="0"
+                                />
+                            </Field>
+                            <Field
+                                label="Net cash in hand (₹)"
+                                hint={
+                                    p.receivedAmount ? (
+                                        <span className={remaining < 0 ? 'text-danger' : 'text-white-dark'}>
+                                            After this: {money(remaining)}
+                                        </span>
+                                    ) : undefined
+                                }
+                            >
+                                <input type="number" inputMode="numeric" className="form-input" value={p.inHandAmount ?? 0} onChange={(e) => p.setInHandAmount(+e.target.value)} disabled={!p.selectedId} />
+                            </Field>
+                            <Field label="Remark">
+                                <input type="text" className="form-input" value={p.remark} onChange={(e) => p.setRemark(e.target.value)} placeholder="e.g. Collected at base, cash" disabled={!p.selectedId} />
+                            </Field>
+                            <button type="button" className="btn btn-primary w-full" onClick={p.onSubmit} disabled={p.isSubmitting || !p.selectedId}>
+                                {p.isSubmitting ? 'Saving…' : 'Settle received amount'}
+                            </button>
+                        </div>
+                    </Section>
+
+                    {/* ---- advance ---- */}
+                    {hasAdvance && (
+                        <Section title="Advance" className="mt-4">
+                            <div className="space-y-3">
                                 <Field label="Advance amount (₹)">
                                     <input
                                         type="number"
@@ -134,44 +175,22 @@ const CashDesk: React.FC<Props> = (p) => {
                                         placeholder="0"
                                     />
                                 </Field>
-                            ) : (
-                                <>
-                                    <Field label="Amount received (₹)" hint={p.validationError ? <span className="text-danger">{p.validationError}</span> : undefined}>
-                                        <input
-                                            type="number"
-                                            min={0}
-                                            inputMode="numeric"
-                                            className={`form-input ${p.validationError ? 'border-danger' : ''}`}
-                                            value={p.receivedAmount}
-                                            onChange={(e) => p.setReceivedAmount(e.target.value)}
-                                            disabled={!p.selectedId}
-                                            placeholder="0"
-                                        />
-                                    </Field>
-                                    <Field
-                                        label="Net cash in hand (₹)"
-                                        hint={
-                                            p.receivedAmount ? (
-                                                <span className={remaining < 0 ? 'text-danger' : 'text-white-dark'}>
-                                                    After this: {money(remaining)}
-                                                </span>
-                                            ) : undefined
-                                        }
-                                    >
-                                        <input type="number" inputMode="numeric" className="form-input" value={p.inHandAmount ?? 0} onChange={(e) => p.setInHandAmount(+e.target.value)} disabled={!p.selectedId} />
-                                    </Field>
-                                </>
-                            )}
-
-                            <Field label="Remark">
-                                <input type="text" className="form-input" value={p.remark} onChange={(e) => p.setRemark(e.target.value)} placeholder="e.g. Collected at base, cash" disabled={!p.selectedId} />
-                            </Field>
-
-                            <button type="button" className="btn btn-primary w-full" onClick={p.onSubmit} disabled={p.isSubmitting || !p.selectedId}>
-                                {p.isSubmitting ? 'Saving…' : isAdvance ? 'Add and settle advance' : 'Settle received amount'}
-                            </button>
-                        </div>
-                    </Section>
+                                <Field label="Remark">
+                                    <input
+                                        type="text"
+                                        className="form-input"
+                                        value={p.advanceRemark ?? ''}
+                                        onChange={(e) => p.setAdvanceRemark?.(e.target.value)}
+                                        placeholder="e.g. Advance for fuel"
+                                        disabled={!p.selectedId}
+                                    />
+                                </Field>
+                                <button type="button" className="btn btn-warning w-full" onClick={p.onSubmitAdvance} disabled={!!p.isSubmittingAdvance || !p.selectedId}>
+                                    {p.isSubmittingAdvance ? 'Saving…' : 'Add and settle advance'}
+                                </button>
+                            </div>
+                        </Section>
+                    )}
                 </div>
 
                 {/* ---- history ---- */}
@@ -191,7 +210,7 @@ const CashDesk: React.FC<Props> = (p) => {
                                             tabs={p.tabs.map((t, i) => ({ key: i, label: t.label, count: t.records?.length ?? 0 }))}
                                             value={p.tabIndex}
                                             onChange={(k) => p.setTabIndex(Number(k))}
-                                            className="flex-1"
+                                            className={p.tabs.length > 2 ? 'w-full overflow-x-auto' : 'flex-1'}
                                         />
                                     )}
                                     <SearchBox value={p.search} onChange={p.setSearch} placeholder="Search file number or name" className="w-full sm:w-64" />

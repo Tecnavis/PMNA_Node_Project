@@ -274,7 +274,7 @@ const DailyReport: React.FC<DailyReportProps> = ({ open, onClose }) => {
         printWindow.document.write(`
           <html>
             <head>
-              <title>Daily Work Report - ${date.toLocaleDateString()}</title>
+              <title>Daily Work Report - ${date.toLocaleDateString('en-GB')}</title>
               <style>
                 body { font-family: Arial, sans-serif; margin: 20px; }
                 .staff-section { margin-bottom: 30px; border: 1px solid #ddd; padding: 15px; }
@@ -294,11 +294,11 @@ const DailyReport: React.FC<DailyReportProps> = ({ open, onClose }) => {
             <body>
               <div class="header">
                 <h1>DAILY WORK REPORT</h1>
-                <h3>Date: ${date.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</h3>
+                <h3>Date: ${date.toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}</h3>
               </div>
               ${printContent.innerHTML}
               <div class="timestamp">
-                Generated on ${new Date().toLocaleString()}
+                Generated on ${new Date().toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}
               </div>
             </body>
           </html>
@@ -371,12 +371,7 @@ const DailyReport: React.FC<DailyReportProps> = ({ open, onClose }) => {
   const formatDate = (dateStr: string) => {
     try {
       const dateObj = new Date(dateStr);
-      return dateObj.toLocaleDateString('en-US', {
-        weekday: 'short',
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric'
-      });
+      return dateObj.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
     } catch (error) {
       return 'Invalid Date';
     }
@@ -401,7 +396,7 @@ const DailyReport: React.FC<DailyReportProps> = ({ open, onClose }) => {
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
           <Chip 
             icon={<CalendarIcon />}
-            label={date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+            label={date.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })}
             size="small"
             variant="outlined"
           />
@@ -767,12 +762,7 @@ const DailyReport: React.FC<DailyReportProps> = ({ open, onClose }) => {
                 <Grid container spacing={2}>
                   <Grid item xs={12} md={6}>
                     <Typography variant="body2">
-                      <strong>Date:</strong> {date.toLocaleDateString('en-US', { 
-                        weekday: 'long', 
-                        year: 'numeric', 
-                        month: 'long', 
-                        day: 'numeric' 
-                      })}
+                      <strong>Date:</strong> {date.toLocaleDateString('en-GB', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}
                     </Typography>
                     <Typography variant="body2">
                       <strong>Total Staff:</strong> {safeStatistics.totalStaff}

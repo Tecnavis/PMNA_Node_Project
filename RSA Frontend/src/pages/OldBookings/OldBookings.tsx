@@ -602,7 +602,7 @@ const getDriverPhone = (booking: Booking): string => {
                                             <td className="px-6 py-4">
                                                 <div className="flex items-center text-gray-600">
                                                     <CalendarIcon className="h-4 w-4 mr-2" />
-                                                    {booking.createdAt ? format(new Date(booking.createdAt), 'dd MMM yyyy') : '-'}
+                                                    {booking.createdAt ? format(new Date(booking.createdAt), 'dd/MM/yyyy') : '-'}
                                                 </div>
                                             </td>
                                             <td className="px-6 py-4">
@@ -829,20 +829,20 @@ const getDriverPhone = (booking: Booking): string => {
                                         <div>
                                             <p className="text-sm text-gray-500">Created At</p>
                                             <p className="font-medium">
-                                                {selectedBooking.createdAt ? format(new Date(selectedBooking.createdAt), 'dd MMM yyyy HH:mm') : '-'}
+                                                {selectedBooking.createdAt ? format(new Date(selectedBooking.createdAt), 'dd/MM/yyyy HH:mm') : '-'}
                                             </p>
                                         </div>
                                         <div>
                                             <p className="text-sm text-gray-500">Archived At</p>
                                             <p className="font-medium">
-                                                {selectedBooking.archiveDate ? format(new Date(selectedBooking.archiveDate), 'dd MMM yyyy HH:mm') : '-'}
+                                                {selectedBooking.archiveDate ? format(new Date(selectedBooking.archiveDate), 'dd/MM/yyyy HH:mm') : '-'}
                                             </p>
                                         </div>
                                         {selectedBooking.pickupDate && (
                                             <div>
                                                 <p className="text-sm text-gray-500">Pickup Date</p>
                                                 <p className="font-medium">
-                                                    {format(new Date(selectedBooking.pickupDate), 'dd MMM yyyy HH:mm')}
+                                                    {format(new Date(selectedBooking.pickupDate), 'dd/MM/yyyy HH:mm')}
                                                 </p>
                                             </div>
                                         )}

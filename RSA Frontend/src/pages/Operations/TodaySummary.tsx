@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { SummaryData } from './opsApi';
+import DateInput from '../../components/ui/DateInput';
 
 const Tile: React.FC<{ label: string; value: number | string; tone?: string; hint?: string }> = ({ label, value, tone = 'text-primary', hint }) => (
     <div className="panel p-4">
@@ -14,7 +15,7 @@ const TodaySummary: React.FC<{ data: SummaryData | null; date: string; onDate: (
     <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-3">
             <label className="text-sm font-medium" htmlFor="ops-date">Day</label>
-            <input id="ops-date" type="date" className="form-input w-auto" value={date} onChange={(e) => onDate(e.target.value)} />
+            <DateInput id="ops-date" className="form-input w-auto" value={date} onChange={(e) => onDate(e.target.value)} />
             {!isToday && (
                 <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => onDate('')}>Back to today</button>
             )}

@@ -5,6 +5,7 @@ import { DriverDropdownItem } from '../../interface/Driver';
 import { dateFormate, formattedTime } from '../../utils/dateUtils';
 import { axiosInstance, BASE_URL } from '../../config/axiosConfig';
 import { Badge, DataExportButtons, Field, PageHeader, SearchBox, Section, StatCard, StatGrid, money, tableProps, usePaged } from '../../components/ui/PageKit';
+import DateInput from '../../components/ui/DateInput';
 
 interface ITransaction {
     _id: string;
@@ -140,10 +141,10 @@ const TransactionList = () => {
                         </select>
                     </Field>
                     <Field label="From">
-                        <input type="date" className="form-input" value={startDate} onChange={(e) => setStartDate(e.target.value)} max={endDate || undefined} />
+                        <DateInput className="form-input" value={startDate} onChange={(e) => setStartDate(e.target.value)} max={endDate || undefined} />
                     </Field>
                     <Field label="To">
-                        <input type="date" className="form-input" value={endDate} onChange={(e) => setEndDate(e.target.value)} min={startDate || undefined} />
+                        <DateInput className="form-input" value={endDate} onChange={(e) => setEndDate(e.target.value)} min={startDate || undefined} />
                     </Field>
                     <Field label="Search" className="col-span-2 md:col-span-1">
                         <SearchBox value={search} onChange={setSearch} placeholder="Transaction ID or name" />

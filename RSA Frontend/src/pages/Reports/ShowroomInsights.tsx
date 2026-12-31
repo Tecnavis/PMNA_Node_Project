@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { axiosInstance, BASE_URL } from '../../config/axiosConfig';
+import DateInput from '../../components/ui/DateInput';
 
 type Range = '7d' | '30d' | 'month' | 'lastMonth' | '90d' | 'custom';
 const RANGE_LABEL: Record<Range, string> = { '7d': '7 days', '30d': '30 days', month: 'This month', lastMonth: 'Last month', '90d': '3 months', custom: 'Custom' };
@@ -124,7 +125,7 @@ export default function ShowroomInsights() {
 
     const exportCsv = () => {
         const head = ['Rank', 'Showroom', 'District', 'Bookings', 'Completed', 'Cancelled', 'From service centre app', 'Amount', 'Last booking'];
-        const lines = top.map((x, i) => [i + 1, x.name, x.district || '', x.bookings, x.completed, x.cancelled, x.fromServiceCentre, x.amount || 0, x.last ? new Date(x.last).toLocaleDateString('en-IN') : '']);
+        const lines = top.map((x, i) => [i + 1, x.name, x.district || '', x.bookings, x.completed, x.cancelled, x.fromServiceCentre, x.amount || 0, x.last ? new Date(x.last).toLocaleDateString('en-GB') : '']);
         const csv = [head, ...lines].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
         const a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
@@ -154,8 +155,8 @@ export default function ShowroomInsights() {
                 </div>
                 {range === 'custom' && (
                     <>
-                        <input type="date" className="form-input h-9 w-40 py-0" value={custom.from} max={custom.to} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} aria-label="From date" />
-                        <input type="date" className="form-input h-9 w-40 py-0" value={custom.to} min={custom.from} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} aria-label="To date" />
+                        <DateInput className="form-input h-9 w-40 py-0" value={custom.from} max={custom.to} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} aria-label="From date" />
+                        <DateInput className="form-input h-9 w-40 py-0" value={custom.to} min={custom.from} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} aria-label="To date" />
                     </>
                 )}
                 <select className="form-select h-9 w-auto py-0" value={district} onChange={(e) => setDistrict(e.target.value)} aria-label="District">

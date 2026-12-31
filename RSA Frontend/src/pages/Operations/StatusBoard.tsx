@@ -55,7 +55,7 @@ const CaseCard: React.FC<{ c: OpsCase; onChanged: () => void }> = ({ c, onChange
                     {c.fileNumber || 'No case ID'}
                 </Link>
                 <span className={`shrink-0 text-xs ${c.delayed ? 'font-semibold text-danger' : 'text-white-dark'}`} title={c.delayLimit ? `Alert after ${c.delayLimit} min` : ''}>
-                    {c.scheduledFor ? `Pickup ${new Date(c.scheduledFor).toLocaleDateString()}` : formatMinutes(c.minutesInStatus)}
+                    {c.scheduledFor ? `Pickup ${new Date(c.scheduledFor).toLocaleDateString('en-GB')}` : formatMinutes(c.minutesInStatus)}
                 </span>
             </div>
             <div className="mt-1 text-xs text-white-dark">

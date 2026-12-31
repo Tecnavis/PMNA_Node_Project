@@ -42,7 +42,7 @@ const TableExportButtons: React.FC<Props> = ({ containerId, title, subtitle, cla
         }
         setBusy(type);
         try {
-            const meta = { title, subtitle: subtitle || `Exported ${new Date().toLocaleDateString('en-IN')}`, fileName: `${title}_${new Date().toISOString().slice(0, 10)}` };
+            const meta = { title, subtitle: subtitle || `Exported ${new Date().toLocaleDateString('en-GB')}`, fileName: `${title}_${new Date().toISOString().slice(0, 10)}` };
             await (type === 'xlsx' ? exportExcel(data.columns, data.rows, meta) : exportPdf(data.columns, data.rows, meta));
         } catch (e) {
             console.error(e);

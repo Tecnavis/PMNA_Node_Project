@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import BookingSkeleton from './BookingSkeleton';
+import DateInput from '../../components/ui/DateInput';
 
 interface BookingStats {
   newBookings: number;
@@ -153,8 +154,7 @@ const BookingDashboard: React.FC = () => {
         <h1 className="text-2xl font-bold text-gray-800 mb-2">Booking Dashboard</h1>
         <div className="flex items-center">
           <label htmlFor="date-select" className="mr-2 text-gray-600">Select Date:</label>
-          <input
-            type="date"
+          <DateInput
             value={selectedDate}
             onChange={(e) => setSelectedDate(e.target.value)}
             className="border rounded p-1"

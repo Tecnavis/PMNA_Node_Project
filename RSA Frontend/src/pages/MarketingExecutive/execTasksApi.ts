@@ -135,7 +135,7 @@ export const getNewShowrooms = (params: { from: string; to: string; executive?: 
 // ---- small helpers shared by the two pages
 
 export const istDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d);
-export const fmtDay = (d?: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—');
+export const fmtDay = (d?: string | null) => (d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '—');
 export const fmtWhen = (d?: string | null) =>
     d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '—';
 export const TYPE_LABEL: Record<TaskType, string> = { visit: 'Visit', onboard: 'Add showrooms', 'follow-up': 'Follow up', other: 'Other' };

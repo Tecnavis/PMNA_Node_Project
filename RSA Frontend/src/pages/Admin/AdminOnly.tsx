@@ -16,7 +16,7 @@ export default AdminOnly;
 
 export const authHeader = () => ({ headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` } });
 export const fmtDateTime = (d?: string | Date | null) =>
-    d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
+    d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : '—';
 export const fmtBytes = (n?: number) => (!n ? '—' : n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 export const PageTitle: React.FC<{ eyebrow: string; title: string; sub?: React.ReactNode; actions?: React.ReactNode }> = ({ eyebrow, title, sub, actions }) => (
     <div className="flex flex-wrap items-end justify-between gap-3">

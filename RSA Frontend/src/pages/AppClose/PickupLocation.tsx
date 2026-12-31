@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import Swal from "sweetalert2";
 import { CLOUD_IMAGE } from "../../constants/status";
 import { getImageUrl } from '../../utils/imageUrl';
+import DateInput from '../../components/ui/DateInput';
 
 interface Booking {
   _id?: string;
@@ -318,8 +319,7 @@ const handleImageUpload = (e: ChangeEvent<HTMLInputElement>, index: number) => {
               <label className="block text-sm font-semibold text-gray-700 mb-1">
                 Pickup Date & Time
               </label>
-              <input
-                type="date"
+              <DateInput
                 value={pickupTime}
                 onChange={(e) => setPickupTime(e.target.value)}
                 className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none"

@@ -15,6 +15,7 @@ import './customCalendar.css'; // Our custom styles
 import CalenderModal from './CalenderModal';
 import IconMenuCalendar from '../../components/Icon/Menu/IconMenuCalendar';
 import { useListControls, Pager } from '../../components/ui/ListControls';
+import DateInput from '../../components/ui/DateInput';
 // ------------------------------------------
 const style = {
     position: 'absolute' as 'absolute',
@@ -446,7 +447,7 @@ const Leaves: React.FC = () => {
                         <label htmlFor="leaveDate" style={{ color: '#afafaf' }}>
                             Leave Date
                         </label>
-                        <input id="leaveDate" type="date" value={leaveDate} onChange={(e) => setLeaveDate(e.target.value)} className={`${styles.formInput} form-input`} />
+                        <DateInput id="leaveDate" value={leaveDate} onChange={(e) => setLeaveDate(e.target.value)} className={`${styles.formInput} form-input`} />
                         {formSubmitted && errors.leaveDate && <span style={{ color: 'red' }}>{errors.leaveDate}</span>}
                     </div>
                     <div>

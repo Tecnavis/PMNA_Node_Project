@@ -62,7 +62,7 @@ const auditRoutes = require('./routes/audit.js');
 const insightsRoutes = require('./routes/insights.js');
 const backupsRoutes = require('./routes/backups.js');
 const showroomPortalRoutes = require('./routes/showroomPortal.js');
-const { activityLogger } = require('./services/audit');
+const { activityLogger, appLoginWatcher } = require('./services/audit');
 const { staffPermissions } = require('./Middileware/staffPermissions');
 const execAppRoutes = require('./routes/execApp.js');
 const reportsRoutes = require('./routes/reports.js');
@@ -264,6 +264,7 @@ app.use(accessPolicy);
 app.use(staffPermissions);
 // Staff activity log: who changed what on the admin website (Settings → Activity log)
 app.use(activityLogger);
+app.use(appLoginWatcher); // driver / provider / service centre / executive / customer logins
 
 // Apply stricter rate limiting to booking routes
 app.use('/booking', bookingLimiter, bookingRouter);

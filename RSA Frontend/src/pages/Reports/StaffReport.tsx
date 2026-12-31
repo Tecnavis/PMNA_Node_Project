@@ -341,7 +341,7 @@ const calculateClientSideTotals = (details: CashCollectionDetail[]) => {
             accessor: 'createdAt',
             title: 'Date',
             render: (detail: CashCollectionDetailStaff) => (
-                <div>{new Date(detail.createdAt).toLocaleDateString()}</div>
+                <div>{new Date(detail.createdAt).toLocaleDateString('en-GB')}</div>
             ),
         },
      {
@@ -404,7 +404,7 @@ const calculateClientSideTotals = (details: CashCollectionDetail[]) => {
                                     title: 'Date',
                                     render: (detail: CashCollectionDetail) => (
                                         <div className={detail._id === 'totals-row' ? 'font-bold' : ''}>
-                                            {detail._id === 'totals-row' ? 'Totals:' : new Date(detail.createdAt).toLocaleDateString()}
+                                            {detail._id === 'totals-row' ? 'Totals:' : new Date(detail.createdAt).toLocaleDateString('en-GB')}
                                         </div>
                                     ),
                                 },

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { DriverDay, Recommendation, fetchDriverDay } from './opsApi';
+import DateInput from '../../components/ui/DateInput';
 
 /** Each driver's cases on one day as bars on a time line (like a dispatch timeline). Suggested moves are dashed. */
 const DriverDayTimeline: React.FC<{ recommendations?: Recommendation[]; onSuggestion?: (r: Recommendation) => void }> = ({ recommendations = [], onSuggestion }) => {
@@ -59,7 +60,7 @@ const DriverDayTimeline: React.FC<{ recommendations?: Recommendation[]; onSugges
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     <input className="form-input form-input-sm w-44" placeholder="Find driver" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Find driver" />
-                    <input type="date" className="form-input form-input-sm w-40" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Day" />
+                    <DateInput className="form-input form-input-sm w-40" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Day" />
                     {date && <button type="button" className="ui-chip" onClick={() => setDate('')}>Today</button>}
                 </div>
             </div>

@@ -901,7 +901,7 @@ const [processingSettlement, setProcessingSettlement] = useState(false);
                                                     <p><strong>Total Transferred:</strong> ₹${response.data.data.totalTransferredAmount || 0}</p>
                                                     <p><strong>Advance Deduction:</strong> ₹${response.data.data.advanceDeduction || 0}</p>
                                                     <p><strong>New Advance Balance:</strong> ₹${response.data.data.newAdvanceBalance || 0}</p>
-                                                    <p><strong>Settlement Date:</strong> ${new Date(response.data.data.currentSettlementDate).toLocaleDateString()}</p>
+                                                    <p><strong>Settlement Date:</strong> ${new Date(response.data.data.currentSettlementDate).toLocaleDateString('en-GB')}</p>
                                                     <hr style="margin: 10px 0;" />
                                                     <p><strong>Final Status:</strong></p>
                                                     <ul style="margin-left: 20px;">

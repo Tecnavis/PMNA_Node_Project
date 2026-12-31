@@ -13,7 +13,7 @@ const setLabel = (s: string) => {
     const m = s.match(/^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(-.*)?$/);
     if (!m) return s;
     const d = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+05:30`);
-    return `${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}, ${d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}${m[6] ? ' · manual' : ' · monthly'}`;
+    return `${d.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })}, ${d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}${m[6] ? ' · manual' : ' · monthly'}`;
 };
 
 const Backups: React.FC = () => {

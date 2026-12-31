@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { BASE_URL } from '../../config/axiosConfig';
+import DateInput from '../../components/ui/DateInput';
 
 type Option = { value: string; label: string };
 type Preview = { company: string; bookings: number; bookingsWithPhotos: number; images: number; perKind: { kind: string; label: string; count: number }[]; sample: string[] };
@@ -101,11 +102,11 @@ const BulkPhotoDelete: React.FC<{ open: boolean; onClose: () => void }> = ({ ope
                     </label>
                     <label className="block">
                         <span className="text-sm font-medium">From</span>
-                        <input type="date" className="form-input mt-1" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+                        <DateInput className="form-input mt-1" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
                     </label>
                     <label className="block">
                         <span className="text-sm font-medium">To</span>
-                        <input type="date" className="form-input mt-1" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+                        <DateInput className="form-input mt-1" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
                     </label>
                     <div className="flex items-end">
                         <button type="button" className="btn btn-outline-primary w-full" disabled={busy || !company || !from || !to || !kinds.length} onClick={doPreview}>

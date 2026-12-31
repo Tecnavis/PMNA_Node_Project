@@ -84,7 +84,7 @@ const VerificationModal = ({ showroomId, onClose }: VerificationModalProps) => {
                     <div>
                         <h2 className="text-2xl font-bold">Showroom Verification History</h2>
                         <h2 className="text-sm ">
-                            Showroom Created At {new Date(verifications[0]?.showroom?.createdAt).toLocaleDateString() || 'N/A'}
+                            Showroom Created At {new Date(verifications[0]?.showroom?.createdAt).toLocaleDateString('en-GB') || 'N/A'}
                         </h2>
                     </div>
                     <button
@@ -232,13 +232,7 @@ const VerificationModal = ({ showroomId, onClose }: VerificationModalProps) => {
                                                                 <div>
                                                                     <p className="text-sm text-gray-500">Date:</p>
                                                                     <p className="font-medium">
-                                                                        {new Date(verification.verificationDate).toLocaleDateString('en-US', {
-                                                                            year: 'numeric',
-                                                                            month: 'long',
-                                                                            day: 'numeric',
-                                                                            hour: '2-digit',
-                                                                            minute: '2-digit'
-                                                                        })}
+                                                                        {new Date(verification.verificationDate).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}
                                                                     </p>
                                                                 </div>
                                                                 <div>
@@ -295,7 +289,7 @@ const VerificationModal = ({ showroomId, onClose }: VerificationModalProps) => {
                                                                     <div>
                                                                         <p className="text-sm text-gray-500">Created At:</p>
                                                                         <p className="text-sm">
-                                                                            {new Date(verification.verificationDate).toLocaleString()}
+                                                                            {new Date(verification.verificationDate).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}
                                                                         </p>
                                                                     </div>
                                                                 </div>

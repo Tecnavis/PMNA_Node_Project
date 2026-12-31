@@ -312,7 +312,7 @@
 //             monthsExcluded: getExcludedMonths(currentMonth),
 //             statsByWorkType,
 //             paymentWorkStats: paymentWorkStats[0] || { count: 0 },
-//             explanation: `Only bookings with workType 'PaymentWork' and created before ${cutoffDate.toLocaleDateString()} will be archived`
+//             explanation: `Only bookings with workType 'PaymentWork' and created before ${cutoffDate.toLocaleDateString('en-GB')} will be archived`
 //         }
 //     });
 // });

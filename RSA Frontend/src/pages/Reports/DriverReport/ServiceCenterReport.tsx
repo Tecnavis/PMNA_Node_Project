@@ -254,7 +254,7 @@ const handlePrint = () => {
             ${filteredBookings.map((booking, index) => `
               <tr>
                 <td>${index + 1}</td>
-                <td>${new Date(booking.createdAt || '').toLocaleDateString()}</td>
+                <td>${new Date(booking.createdAt || '').toLocaleDateString('en-GB')}</td>
                 <td>${booking.fileNumber || 'N/A'}</td>
                 <td>${booking.customerVehicleNumber || 'N/A'}</td>
               </tr>
@@ -268,7 +268,7 @@ const handlePrint = () => {
       `}
 
       <div style="margin-top: 30px; text-align: center; color: #666; font-size: 12px;">
-        Generated on ${new Date().toLocaleDateString()} at ${new Date().toLocaleTimeString()}
+        Generated on ${new Date().toLocaleDateString('en-GB')} at ${new Date().toLocaleTimeString()}
       </div>
     </body>
     </html>
@@ -503,7 +503,7 @@ const calculateBalance = (amount: string | number | undefined, receivedAmountSho
       title: 'Date',
       cellsClassName: 'text-center',
       render: (record: Booking) =>
-        `${new Date(record.createdAt || '').toLocaleDateString()}, ${new Date(record.createdAt || '').toLocaleDateString('en-GB')}`
+        `${new Date(record.createdAt || '').toLocaleDateString('en-GB')}, ${new Date(record.createdAt || '').toLocaleDateString('en-GB')}`
     },
     { accessor: 'fileNumber', title: 'File Number', cellsClassName: 'text-center', },
     {

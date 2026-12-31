@@ -193,7 +193,7 @@ export function DataExportButtons<T>({ title, subtitle, columns, rows, totals }:
         setBusy(type);
         try {
             const m = await import('../../utils/exportTable');
-            const meta = { title, subtitle: subtitle || `Exported ${new Date().toLocaleDateString('en-IN')}`, totals, fileName: `${title}_${new Date().toISOString().slice(0, 10)}` };
+            const meta = { title, subtitle: subtitle || `Exported ${new Date().toLocaleDateString('en-GB')}`, totals, fileName: `${title}_${new Date().toISOString().slice(0, 10)}` };
             await (type === 'xlsx' ? m.exportExcel(columns, rows, meta) : m.exportPdf(columns, rows, meta));
         } catch (e) {
             console.error(e);

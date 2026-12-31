@@ -8,6 +8,7 @@ import Swal from 'sweetalert2';
 import { axiosInstance } from '../../../config/axiosConfig';
 import IconPrinter from '../../../components/Icon/IconPrinter';
 import { NON_COMPLETED_STATUS } from '../../../constants/status';
+import DateInput from '../../../components/ui/DateInput';
 
 const backendUrl = import.meta.env.VITE_BACKEND_URL;
 const CHUNK = 1000; // server caps one request at 1000 rows
@@ -221,11 +222,11 @@ const UnpaidCompanyCases = () => {
                     </select>
                     <label className="flex items-center gap-2 mb-0 text-xs font-semibold">
                         From
-                        <input type="date" className={`form-input ${ctl} py-0 w-40`} value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+                        <DateInput className={`form-input ${ctl} py-0 w-40`} value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
                     </label>
                     <label className="flex items-center gap-2 mb-0 text-xs font-semibold">
                         To
-                        <input type="date" className={`form-input ${ctl} py-0 w-40`} value={toDate} onChange={(e) => setToDate(e.target.value)} />
+                        <DateInput className={`form-input ${ctl} py-0 w-40`} value={toDate} onChange={(e) => setToDate(e.target.value)} />
                     </label>
                     {(fromDate || toDate) && (
                         <button type="button" className="btn btn-sm btn-outline-dark h-9" onClick={() => { setFromDate(''); setToDate(''); }}>

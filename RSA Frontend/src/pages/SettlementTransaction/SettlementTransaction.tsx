@@ -275,7 +275,7 @@ const [unverifiedDataMap, setUnverifiedDataMap] = useState<Record<string, UserUn
       title: 'Settlement Date',
       render: (record: SettlementTransaction) => (
         <div>
-          {record.settlementDate ? new Date(record.settlementDate).toLocaleDateString() : 'N/A'}
+          {record.settlementDate ? new Date(record.settlementDate).toLocaleDateString('en-GB') : 'N/A'}
           <div className="text-xs text-gray-500">
             {record.settlementDate ? new Date(record.settlementDate).toLocaleTimeString() : ''}
           </div>
@@ -344,7 +344,7 @@ const [unverifiedDataMap, setUnverifiedDataMap] = useState<Record<string, UserUn
       title: 'Recorded On',
       render: (record: SettlementTransaction) => (
         <div className="text-xs text-gray-500">
-          {record.createdAt ? new Date(record.createdAt).toLocaleDateString() : 'N/A'}
+          {record.createdAt ? new Date(record.createdAt).toLocaleDateString('en-GB') : 'N/A'}
         </div>
       ),
     },
@@ -393,7 +393,7 @@ const [unverifiedDataMap, setUnverifiedDataMap] = useState<Record<string, UserUn
                     ₹{(booking.salary || 0).toLocaleString()}
                   </span>
                   <span className="text-gray-500 text-[10px]">
-                    {new Date(booking.createdAt).toLocaleDateString()}
+                    {new Date(booking.createdAt).toLocaleDateString('en-GB')}
                   </span>
                 </div>
               </div>

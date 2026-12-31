@@ -175,6 +175,7 @@ const ReportsCenter = lazy(() => import('../pages/Reports/ReportsCenter'));
 const RemindersPage = lazy(() => import('../pages/Reminders/RemindersPage'));
 const StaffPermissions = lazy(() => import('../pages/Permissions/StaffPermissions'));
 const ActivityLog = lazy(() => import('../pages/Admin/ActivityLog'));
+const ActivityWindow = lazy(() => import('../pages/Admin/ActivityLog').then((m) => ({ default: m.ActivityWindow })));
 const DailySummary = lazy(() => import('../pages/Admin/DailySummary'));
 const Backups = lazy(() => import('../pages/Admin/Backups'));
 const DriverScorecard = lazy(() => import('../pages/Reports/DriverScorecard'));
@@ -466,6 +467,7 @@ const routes = [
         element: <StaffPermissions />,
     },
     { path: '/activity-log', element: <ActivityLog /> },
+    { path: '/activity-window', element: <ActivityWindow />, layout: 'blank' },
     { path: '/daily-summary', element: <DailySummary /> },
     { path: '/backups', element: <Backups /> },
     { path: '/driver-scorecard', element: <DriverScorecard /> },

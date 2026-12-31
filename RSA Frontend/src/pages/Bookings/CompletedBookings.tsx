@@ -320,7 +320,7 @@ const CompletedBookings: React.FC = () => {
                                             {items.verifiedBy && (
                                                 <div className="text-xs text-gray-500 mt-1">
                                                     Verified by: {items.verifiedBy.name}
-                                                    {items.verifiedAt && ` on ${new Date(items.verifiedAt).toLocaleString()}`}
+                                                    {items.verifiedAt && ` on ${new Date(items.verifiedAt).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}`}
                                                 </div>
                                             )}
                                         </div>

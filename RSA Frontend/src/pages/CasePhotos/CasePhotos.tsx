@@ -8,6 +8,7 @@ import { setPageTitle } from '../../store/themeConfigSlice';
 import { BASE_URL } from '../../config/axiosConfig';
 import ImageGallery from '../OldBookings/ImageGallery';
 import BulkPhotoDelete from './BulkPhotoDelete';
+import DateInput from '../../components/ui/DateInput';
 
 type PhotoGroups = {
     pickup: string[];
@@ -158,13 +159,13 @@ const CasePhotos: React.FC = () => {
                         <label htmlFor="case-from" className="mb-1 block text-sm font-medium">
                             Date (from)
                         </label>
-                        <input id="case-from" type="date" className="form-input" value={fromDate} max={todayIST()} onChange={(e) => setFromDate(e.target.value)} />
+                        <DateInput id="case-from" className="form-input" value={fromDate} max={todayIST()} onChange={(e) => setFromDate(e.target.value)} />
                     </div>
                     <div className="md:col-span-2">
                         <label htmlFor="case-to" className="mb-1 block text-sm font-medium">
                             To <span className="text-white-dark">(optional)</span>
                         </label>
-                        <input id="case-to" type="date" className="form-input" value={toDate} min={fromDate || undefined} max={todayIST()} onChange={(e) => setToDate(e.target.value)} />
+                        <DateInput id="case-to" className="form-input" value={toDate} min={fromDate || undefined} max={todayIST()} onChange={(e) => setToDate(e.target.value)} />
                     </div>
                     <div className="flex gap-2 md:col-span-3">
                         <button type="submit" className="btn btn-primary flex-1" disabled={loading}>
@@ -207,7 +208,7 @@ const CasePhotos: React.FC = () => {
                                     <div>
                                         <h6 className="text-base font-semibold dark:text-white-light">{c.fileNumber || 'No case ID'}</h6>
                                         <p className="text-xs text-white-dark">
-                                            {c.createdAt ? format(new Date(c.createdAt), 'dd MMM yyyy, hh:mm a') : '—'}
+                                            {c.createdAt ? format(new Date(c.createdAt), 'dd/MM/yyyy, hh:mm a') : '—'}
                                             {c.customerName ? ` · ${c.customerName}` : ''}
                                             {c.vehicleNumber ? ` · ${c.vehicleNumber}` : ''}
                                         </p>

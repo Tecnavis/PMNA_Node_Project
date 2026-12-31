@@ -27,7 +27,7 @@ function getCurrentLocation(): Promise<LocationData> {
                     altitudeAccuracy: coords.altitudeAccuracy ?? "Not available",
                     heading: coords.heading ?? "Not available",
                     speed: coords.speed ?? "Not available",
-                    timestamp: new Date(position.timestamp).toLocaleString(),
+                    timestamp: new Date(position.timestamp).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }),
                 };
 
                 resolve(locationData);

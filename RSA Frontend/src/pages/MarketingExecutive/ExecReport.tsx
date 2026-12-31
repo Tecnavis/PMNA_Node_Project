@@ -20,6 +20,7 @@ import {
     getVisits,
     istDay,
 } from './execTasksApi';
+import DateInput from '../../components/ui/DateInput';
 
 /** Marketing executive report: visits and new showroom additions for any period. */
 
@@ -208,9 +209,9 @@ const ExecReport: React.FC = () => {
                         {p.label}
                     </button>
                 ))}
-                <input type="date" className="form-input form-input-sm w-36" value={from} max={to} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
+                <DateInput className="form-input form-input-sm w-36" value={from} max={to} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
                 <span className="text-[#8a90a2]">to</span>
-                <input type="date" className="form-input form-input-sm w-36" value={to} min={from} max={istDay()} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+                <DateInput className="form-input form-input-sm w-36" value={to} min={from} max={istDay()} onChange={(e) => setTo(e.target.value)} aria-label="To" />
                 <select className="form-select form-select-sm ml-auto w-56" value={executive} onChange={(e) => setExecutive(e.target.value)} aria-label="Executive">
                     <option value="">All executives</option>
                     {execs.map((e) => <option key={e._id} value={e._id}>{e.name}</option>)}

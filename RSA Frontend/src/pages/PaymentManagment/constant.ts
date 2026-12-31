@@ -32,7 +32,7 @@ export const PaymentTransactionsColumns: DataTableColumn<PaymentTransaction>[] =
   {
     accessor: 'createdAt',
     title: 'Date',
-    render: (record: PaymentTransaction) => new Date(record.createdAt).toLocaleDateString(),
+    render: (record: PaymentTransaction) => new Date(record.createdAt).toLocaleDateString('en-GB'),
   },
   {
     accessor: 'showroomName',

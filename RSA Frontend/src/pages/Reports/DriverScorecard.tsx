@@ -4,6 +4,7 @@ import { useDispatch } from 'react-redux';
 import { setPageTitle } from '../../store/themeConfigSlice';
 import { BASE_URL } from '../../config/axiosConfig';
 import { useListControls, ListToolbar, Pager } from '../../components/ui/ListControls';
+import DateInput from '../../components/ui/DateInput';
 
 type Row = {
     _id: string; kind: 'driver' | 'provider'; name: string; phone: string; cases: number; completed: number; cancelled: number; completionRate: number;
@@ -64,8 +65,8 @@ const DriverScorecard: React.FC = () => {
                     {[7, 30, 90].map((n) => (
                         <button key={n} type="button" className={`ui-chip ${from === daysAgo(n - 1) && to === today() ? 'ui-chip-active' : ''}`} onClick={() => { setFrom(daysAgo(n - 1)); setTo(today()); }}>Last {n} days</button>
                     ))}
-                    <input type="date" className="form-input form-input-sm w-36" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
-                    <input type="date" className="form-input form-input-sm w-36" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+                    <DateInput className="form-input form-input-sm w-36" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
+                    <DateInput className="form-input form-input-sm w-36" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
                 </div>
             </div>
 

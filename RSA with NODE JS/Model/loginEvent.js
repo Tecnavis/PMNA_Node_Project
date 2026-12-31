@@ -1,9 +1,9 @@
 const mongoose = require('mongoose');
 
-/** Every admin-website login attempt (admin + staff), kept for a year. Passwords are never stored. */
+/** Every login attempt (admin website and the apps), kept for a year. Passwords and codes are never stored. */
 const loginEventSchema = new mongoose.Schema(
     {
-        kind: { type: String, enum: ['admin', 'staff'], required: true },
+        kind: { type: String, enum: ['admin', 'staff', 'driver', 'provider', 'service-centre', 'service-centre-staff', 'executive', 'customer'], required: true },
         userId: { type: String },
         name: { type: String },
         login: { type: String }, // email / user name typed

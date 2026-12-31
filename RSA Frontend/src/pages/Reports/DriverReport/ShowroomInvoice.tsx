@@ -127,7 +127,7 @@ const ShowroomInvoice = () => {
                             </div>
                             <div className="flex items-center w-full gap-2 mb-2">
                                 <div className="text-white-dark">Issue Date :</div>
-                                <div>{new Date().toLocaleDateString()}</div>
+                                <div>{new Date().toLocaleDateString('en-GB')}</div>
                             </div>
                             <div className="flex items-center w-full gap-2 mb-2">
                                 <div className="text-white-dark">Order ID :</div>

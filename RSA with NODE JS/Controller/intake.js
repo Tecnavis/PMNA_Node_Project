@@ -108,6 +108,22 @@ async function saveMessage({ text, from, senderName, source, externalId }, rules
         extraLines: r.extraLines, missing: r.missing, status: r.status, reason: r.reason,
     });
     alertOffice(doc);
+    if (source === 'whatsapp') {
+        try {
+            require('../services/audit').recordActivity({
+                actor: { role: 'WhatsApp', id: '', name: senderName || ten(from) },
+                app: 'WhatsApp',
+                method: 'POST',
+                path: '/intake/whatsapp',
+                action: doc.status === 'duplicate' ? 'WhatsApp case received (duplicate)' : 'WhatsApp case received',
+                category: 'booking',
+                targetId: String(doc._id),
+                caseId: doc.fields?.caseId || '',
+                subject: [doc.fields?.vehicleNumber, doc.fields?.customerName, r.ruleName].filter(Boolean).join(' · ').slice(0, 200),
+                details: [`From ${ten(from)}`, doc.fields?.pickup ? `Pickup: ${String(doc.fields.pickup).slice(0, 60)}` : '', doc.reason || ''].filter(Boolean).join(' · ').slice(0, 400),
+            });
+        } catch (e) { /* log is optional */ }
+    }
     return { doc, ruleName: r.ruleName };
 }
 

@@ -23,6 +23,7 @@ import {
     unassignShowrooms,
     updateTask,
 } from './execTasksApi';
+import DateInput from '../../components/ui/DateInput';
 
 /**
  * Admin / staff: put showrooms under a marketing executive and give them tasks.
@@ -588,7 +589,7 @@ const AssignModal: React.FC<{ execs: ExecRow[]; defaultExec: string; onClose: ()
                     {visitTask && (
                         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                             <Field label="Visit by" error={errors.due} hint="Leave empty for no due date">
-                                <input type="date" className="form-input" value={dueDate} min={istDay()} onChange={(e) => setDueDate(e.target.value)} />
+                                <DateInput className="form-input" value={dueDate} min={istDay()} onChange={(e) => setDueDate(e.target.value)} />
                             </Field>
                             <Field label="Priority">
                                 <select className="form-select" value={priority} onChange={(e) => setPriority(e.target.value)}>
@@ -723,7 +724,7 @@ const TaskModal: React.FC<{ execs: ExecRow[]; defaultExec: string; onClose: () =
                 </Field>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Field label="Due date" error={errors.due} hint="Leave empty for no due date">
-                        <input type="date" className="form-input" value={dueDate} min={istDay()} onChange={(e) => setDueDate(e.target.value)} />
+                        <DateInput className="form-input" value={dueDate} min={istDay()} onChange={(e) => setDueDate(e.target.value)} />
                     </Field>
                     <Field label="Priority">
                         <select className="form-select" value={priority} onChange={(e) => setPriority(e.target.value)}>

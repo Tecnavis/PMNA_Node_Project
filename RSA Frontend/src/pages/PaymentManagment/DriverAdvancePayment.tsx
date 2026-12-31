@@ -41,6 +41,9 @@ const AdvancePayment: React.FC = () => {
     const [receivedAmount, setReceivedAmount] = useState<string>('');
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
     const [remark, setRemark] = useState<string>('');
+    // separate form for advances (own remark and button)
+    const [advanceRemark, setAdvanceRemark] = useState<string>('');
+    const [isSubmittingAdvance, setIsSubmittingAdvance] = useState<boolean>(false);
     const [receivedUserId, setReceivedUserId] = useState<string>('');
 
     const [search, setSearch] = useState<string>('');
@@ -108,7 +111,7 @@ const handlePrint = () => {
     };
 
     const createAdvancePayment = async () => {
-        if (!amount || !remark.trim()) {
+        if (!amount || !advanceRemark.trim()) {
             Swal.fire({
                 toast: true,
                 position: 'top',
@@ -135,12 +138,12 @@ const handlePrint = () => {
         });
 
         if (result.isConfirmed) {
-            setIsSubmitting(true)
+            setIsSubmittingAdvance(true)
             try {
                 await axios.post(`${BASE_URL}/advance-payment`, {
                     advance: amount,
                     driverId: selectedDriver,
-                    remark,
+                    remark: advanceRemark,
                     type: 'Advance',
                 });
                 Swal.fire({
@@ -151,7 +154,7 @@ const handlePrint = () => {
                     showConfirmButton: false,
                 });
                 fetchAdvancePayment();
-                setRemark('');
+                setAdvanceRemark('');
                 setAmount('');
                 fetchDrivers();
             } catch (error) {
@@ -162,7 +165,7 @@ const handlePrint = () => {
                 });
                 console.error('Advance payment error:', error);
             } finally {
-                setIsSubmitting(false)
+                setIsSubmittingAdvance(false)
             }
         }
     };
@@ -201,7 +204,7 @@ const handlePrint = () => {
 
     // Validate when receivedAmount changes
     useEffect(() => {
-        if (role === 'Staff' && selectedType !== 'advance' && receivedAmount) {
+        if (role === 'Staff' && receivedAmount) {
             const enteredAmount = Number(receivedAmount);
             if (Math.abs(enteredAmount - driverCashInHand) > 0.01) {
                 setValidationError(`Amount must exactly match driver's cash in hand: ${driverCashInHand}`);
@@ -209,7 +212,7 @@ const handlePrint = () => {
                 setValidationError('');
             }
         }
-    }, [receivedAmount, driverCashInHand, role, selectedType]);
+    }, [receivedAmount, driverCashInHand, role]);
 
     // ------------------------------------------------------
  
@@ -411,9 +414,7 @@ if (isAxiosError(error) && !error.response) {
         updateNetTotalAmount();
     }, [selectedDriver]);
 
-    useEffect(() => {
-        setSearch('');
-    }, [selectedType]);
+
 // --------
  
  // Add selectedType to dependencies
@@ -422,11 +423,7 @@ const fetchData = async () => {
     
     setIsLoading(true);
     try {
-        if (selectedType === 'advance') {
-            await fetchAdvancePayment();
-        } else {
-            await Promise.all([fetchReceivedData(), fetchCollectionData()]);
-        }
+        await Promise.all([fetchReceivedData(), fetchCollectionData(), fetchAdvancePayment()]);
     } catch (error) {
         console.error('Error fetching data:', error);
     } finally {
@@ -447,16 +444,12 @@ useEffect(() => {
 }, [search]);
 // -----------------------------------------------
     const partyList = drivers.map((d: any) => ({ _id: d._id, name: d.name, cashInHand: d.cashInHand, advance: d.advance, phone: d.phone }));
-    const historyTabs =
-        selectedType === 'advance'
-            ? [
-                  { label: 'Advance details', columns: colsForAdvanceDetails as any, records: advanceDetails },
-                  { label: 'Salary deductions', columns: colsForAdvance as any, records: advanceDetails },
-              ]
-            : [
-                  { label: 'Cash collection', columns: colsForCashCollection as any, records: cashCollectionDetails },
-                  { label: 'Received details', columns: colsForReceivedDetails as any, records: receivedDetails },
-              ];
+    const historyTabs = [
+        { label: 'Cash collection', columns: colsForCashCollection as any, records: cashCollectionDetails },
+        { label: 'Received details', columns: colsForReceivedDetails as any, records: receivedDetails },
+        { label: 'Advance details', columns: colsForAdvanceDetails as any, records: advanceDetails },
+        { label: 'Salary deductions', columns: colsForAdvance as any, records: advanceDetails },
+    ];
     return (
         <CashDesk
             title="Driver payments"
@@ -470,10 +463,7 @@ useEffect(() => {
                 { value: 'advance', label: 'Advance' },
             ]}
             selectedType={selectedType}
-            onType={(t) => {
-                setSelectedType(t);
-                setTabIndex(0);
-            }}
+            onType={setSelectedType}
             amount={amount}
             setAmount={setAmount}
             receivedAmount={receivedAmount}
@@ -484,7 +474,11 @@ useEffect(() => {
             remark={remark}
             setRemark={setRemark}
             isSubmitting={isSubmitting}
-            onSubmit={selectedType === 'advance' ? createAdvancePayment : settleReceivedAmount}
+            onSubmit={settleReceivedAmount}
+            advanceRemark={advanceRemark}
+            setAdvanceRemark={setAdvanceRemark}
+            onSubmitAdvance={createAdvancePayment}
+            isSubmittingAdvance={isSubmittingAdvance}
             tabs={historyTabs}
             tabIndex={tabIndex}
             setTabIndex={setTabIndex}

@@ -5,6 +5,7 @@ import Swal from 'sweetalert2';
 import { setPageTitle } from '../../store/themeConfigSlice';
 import { BASE_URL } from '../../config/axiosConfig';
 import AdminOnly, { PageTitle, authHeader } from './AdminOnly';
+import DateInput from '../../components/ui/DateInput';
 
 type Summary = {
     text: string;
@@ -72,7 +73,7 @@ const DailySummary: React.FC = () => {
                     sub="The owner's evening WhatsApp message. Preview any day, or send it now."
                     actions={
                         <>
-                            <input type="date" className="form-input w-44" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Day" />
+                            <DateInput className="form-input w-44" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Day" />
                             <button type="button" className="btn btn-primary" onClick={sendNow} disabled={busy || !s}>{busy ? 'Sending…' : 'Send on WhatsApp now'}</button>
                         </>
                     }

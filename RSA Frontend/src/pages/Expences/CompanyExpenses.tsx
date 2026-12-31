@@ -432,7 +432,7 @@ const handlePrintExpenses = () => {
         <h2>Expenses Report</h2>
         <div class="filter-info">
           <strong>Period:</strong> ${getFilterDescription()} • 
-          <strong>Generated:</strong> ${new Date().toLocaleDateString()}
+          <strong>Generated:</strong> ${new Date().toLocaleDateString('en-GB')}
         </div>
       </div>
       
@@ -481,7 +481,7 @@ const handlePrintExpenses = () => {
       </table>
       
       <div class="footer">
-        Printed on ${new Date().toLocaleString()} • ${expenses.length} records displayed • RSA Company
+        Printed on ${new Date().toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })} • ${expenses.length} records displayed • RSA Company
       </div>
     </body>
     </html>

@@ -243,7 +243,7 @@ const RewardDetails: React.FC = () => {
                           <div className="flex justify-between items-center mt-2">
                             <div className="flex items-center text-sm text-gray-500">
                               <FiClock className="mr-1" />
-                              <span>Redeemed on {new Date(redemption.createdAt).toLocaleDateString()}, {formattedTime(redemption.createdAt)}</span>
+                              <span>Redeemed on {new Date(redemption.createdAt).toLocaleDateString('en-GB')}, {formattedTime(redemption.createdAt)}</span>
                             </div>
                             <div className="text-sm font-medium text-gray-700">
                               -{redemption.reward.pointsRequired} pts

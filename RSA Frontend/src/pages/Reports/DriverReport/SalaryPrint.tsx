@@ -137,11 +137,7 @@ export const handlePrint = (
         const yearText = selectedYear ? selectedYear : "All"; // Default to "All" if no year is selected
         // Get the current date
         const currentDate = new Date();
-        const formattedDate = currentDate.toLocaleDateString('en-US', {
-            year: 'numeric',
-            month: 'long',
-            day: 'numeric'
-        });
+        const formattedDate = currentDate.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
         // Inject the selected month and year values in the print content
         printWindow.document.write(`
             <p><strong>Month:</strong> ${monthText}</p>

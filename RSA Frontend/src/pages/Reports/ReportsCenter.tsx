@@ -6,6 +6,7 @@ import ReactApexChart from 'react-apexcharts';
 import { setPageTitle } from '../../store/themeConfigSlice';
 import { BASE_URL } from '../../config/axiosConfig';
 import { ExportColumn, exportCsv, exportExcel, exportPdf, inr } from '../../utils/exportTable';
+import DateInput from '../../components/ui/DateInput';
 
 // ---------------------------------------------------------------- types
 type Option = { value: string; label: string };
@@ -46,7 +47,7 @@ const PRESETS: { key: string; label: string; range: () => [string, string] }[] =
     { key: 'last30', label: 'Last 30 days', range: () => [addDays(ist(new Date()), -29), ist(new Date())] },
     { key: 'custom', label: 'Custom…', range: () => [ist(new Date()), ist(new Date())] },
 ];
-const fmtDay = (s: string) => (s ? new Date(`${s}T12:00:00+05:30`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+const fmtDay = (s: string) => (s ? new Date(`${s}T12:00:00+05:30`).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '');
 const fmtDateTime = (s: string) => (s ? new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 
 const defaultFilters = (): Filters => {
@@ -434,12 +435,12 @@ const ReportsCenter: React.FC = () => {
                     <Select id="rc-preset" label="Period" value={filters.preset} all="Choose…" onChange={setPreset} options={PRESETS.map((p) => ({ value: p.key, label: p.label }))} />
                     <label className="block" htmlFor="rc-from">
                         <span className="text-[11px] font-semibold text-white-dark">From</span>
-                        <input id="rc-from" type="date" className="form-input form-input-sm mt-0.5 w-full" value={filters.from} max={filters.to}
+                        <DateInput id="rc-from" className="form-input form-input-sm mt-0.5 w-full" value={filters.from} max={filters.to}
                             onChange={(e) => setFilters((f) => ({ ...f, preset: 'custom', from: e.target.value || f.from }))} />
                     </label>
                     <label className="block" htmlFor="rc-to">
                         <span className="text-[11px] font-semibold text-white-dark">To</span>
-                        <input id="rc-to" type="date" className="form-input form-input-sm mt-0.5 w-full" value={filters.to} min={filters.from}
+                        <DateInput id="rc-to" className="form-input form-input-sm mt-0.5 w-full" value={filters.to} min={filters.from}
                             onChange={(e) => setFilters((f) => ({ ...f, preset: 'custom', to: e.target.value || f.to }))} />
                     </label>
                     {kind === 'bookings' ? (

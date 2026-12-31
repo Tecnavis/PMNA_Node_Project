@@ -9,6 +9,7 @@ import { getImageUrl } from '../../utils/imageUrl';
 
 import { DebouncedSearch } from '../../components/ui/ListControls';
 import ShowroomInsights from './ShowroomInsights';
+import DateInput from '../../components/ui/DateInput';
 interface ShowroomBookingStats {
   _id: string;
   name: string;
@@ -201,7 +202,7 @@ const ServiceCenterBookings = () => {
     setPrinting(false);
 
     const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
-    const fmt = (d: string) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '');
+    const fmt = (d: string) => (d ? new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '');
     const periodText = printPeriod === 'all' ? 'All bookings' : `${fmt(`${from}T12:00:00+05:30`)} – ${fmt(`${to}T12:00:00+05:30`)}`;
     const statusColor = (st: string) => (st === 'Order Completed' ? '#15803d' : st === 'Cancelled' || st === 'Rejected' ? '#b91c1c' : '#1d4ed8');
     const remarkFor = (id: string) => remarks[id] || '';
@@ -344,8 +345,8 @@ const ServiceCenterBookings = () => {
             </select>
             {printPeriod === 'custom' && (
               <>
-                <input type="date" className="form-input w-auto" value={printFrom} max={printTo || undefined} onChange={(e) => setPrintFrom(e.target.value)} aria-label="From" />
-                <input type="date" className="form-input w-auto" value={printTo} min={printFrom || undefined} onChange={(e) => setPrintTo(e.target.value)} aria-label="To" />
+                <DateInput className="form-input w-auto" value={printFrom} max={printTo || undefined} onChange={(e) => setPrintFrom(e.target.value)} aria-label="From" />
+                <DateInput className="form-input w-auto" value={printTo} min={printFrom || undefined} onChange={(e) => setPrintTo(e.target.value)} aria-label="To" />
               </>
             )}
             <button

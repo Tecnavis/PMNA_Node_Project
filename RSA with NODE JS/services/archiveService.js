@@ -41,7 +41,7 @@ class ArchiveService {
             console.log(`Current date: ${currentDate.toISOString()}`);
             console.log(`Current month: ${currentDate.toLocaleString('default', { month: 'long' })}`);
             console.log(`Cutoff date (archive everything before): ${cutoffDate.toISOString()}`);
-            console.log(`Explanation: If January, only PaymentWork bookings created before ${cutoffDate.toLocaleDateString()} (September and older) will be archived`);
+            console.log(`Explanation: If January, only PaymentWork bookings created before ${cutoffDate.toLocaleDateString('en-GB')} (September and older) will be archived`);
             
             // Find PaymentWork bookings older than cutoff that are not archived
             const query = {
@@ -128,7 +128,7 @@ class ArchiveService {
             return {
                 success: true,
                 archivedCount,
-                message: `Archived ${archivedCount} PaymentWork bookings created before ${cutoffDate.toLocaleDateString()}`
+                message: `Archived ${archivedCount} PaymentWork bookings created before ${cutoffDate.toLocaleDateString('en-GB')}`
             };
             
         } catch (error) {
@@ -361,7 +361,7 @@ class ArchiveService {
                 paymentWorkAlreadyArchived: stats[2],
                 activeBookings: stats[3],
                 archivedInBookingCollection: stats[4],
-                explanation: `If current month is ${currentDate.toLocaleString('default', { month: 'long' })}, only PaymentWork bookings created before ${cutoffDate.toLocaleDateString()} will be archived. Non-PaymentWork bookings will be restored.`
+                explanation: `If current month is ${currentDate.toLocaleString('default', { month: 'long' })}, only PaymentWork bookings created before ${cutoffDate.toLocaleDateString('en-GB')} will be archived. Non-PaymentWork bookings will be restored.`
             };
             
         } catch (error) {

@@ -183,7 +183,7 @@ const LoggerPage: React.FC = () => {
                     {filteredLogs.length > 0 ? (
                         filteredLogs.map((log, index) => (
                             <div className='ml-5 mt-1'>
-                                <span className='text-purple-500'>{new Date(log.timestamp).toLocaleString()}</span>
+                                <span className='text-purple-500'>{new Date(log.timestamp).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}</span>
                                 <span className='text-cyan-500 mx-2'>[{log.level}]</span>
                                 <span className='text-white mx-2'>
                                     <span>{log.message}</span>

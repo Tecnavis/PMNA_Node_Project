@@ -260,7 +260,7 @@ const getStaffTypeFromRole = (roleName: string): string => {
         'Completed Tasks': work.completedTasks,
         'Pending Tasks': work.pendingTasks,
         'Completion Rate': `${Math.round((work.completedTasks / work.totalTasks) * 100)}%`,
-        Date: new Date(work.date).toLocaleDateString()
+        Date: new Date(work.date).toLocaleDateString('en-GB')
       }));
 
       const csvHeaders = ['Staff', 'Type', 'Total Tasks', 'Completed Tasks', 'Pending Tasks', 'Completion Rate', 'Date'];

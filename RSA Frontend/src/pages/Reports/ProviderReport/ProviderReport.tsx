@@ -274,7 +274,7 @@ const ProviderReport = () => {
             accessor: 'createdAt',
             title: 'Date',
             render: (record: Booking) => record.createdAt
-                ? new Date(record.createdAt).toLocaleDateString()
+                ? new Date(record.createdAt).toLocaleDateString('en-GB')
                 : ""
         },
         {
