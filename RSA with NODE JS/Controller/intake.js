@@ -327,7 +327,8 @@ exports.reopen = async (req, res) => {
 };
 
 // ---- company rules -------------------------------------------------------------------------------
-const cleanList = (v, fn = (x) => x) => [...new Set([].concat(v || []).flatMap((x) => String(x).split(/[,\n]/)).map((x) => fn(String(x).trim())).filter(Boolean))].slice(0, 50);
+// list fields accept commas, slashes, semicolons or new lines between items (TI0, SI0  or  TI0/SI0)
+const cleanList = (v, fn = (x) => x, splitSpaces = false) => [...new Set([].concat(v || []).flatMap((x) => String(x).split(splitSpaces ? /[,/;\n\s]+/ : /[,/;\n]+/)).map((x) => fn(String(x).trim())).filter(Boolean))].slice(0, 50);
 const ruleBody = (b) => {
     const extraLabels = {};
     for (const [k, v] of Object.entries(b.extraLabels || {})) {
@@ -340,9 +341,9 @@ const ruleBody = (b) => {
         name: String(b.name || '').trim().slice(0, 80),
         company: isId(b.company) ? b.company : null,
         active: b.active !== false,
-        casePrefixes: cleanList(b.casePrefixes, (x) => x.toUpperCase().replace(/\s+/g, '')),
+        casePrefixes: cleanList(b.casePrefixes, (x) => x.toUpperCase(), true),
         keywords: cleanList(b.keywords),
-        senders: cleanList(b.senders, ten).filter((x) => x.length === 10),
+        senders: cleanList(b.senders, ten, true).filter((x) => x.length === 10),
         extraLabels,
         serviceType: isId(b.serviceType) ? b.serviceType : null,
         notes: String(b.notes || '').slice(0, 500),
@@ -351,7 +352,7 @@ const ruleBody = (b) => {
 
 exports.listRules = async (req, res) => {
     try {
-        const data = await IntakeRule.find().sort({ name: 1 }).populate('company', 'name').populate('serviceType', 'name').lean();
+        const data = await IntakeRule.find().sort({ name: 1 }).populate('company', 'name').populate('serviceType', 'serviceName').lean();
         return res.json({ success: true, data });
     } catch (e) { return fail(res, e); }
 };
@@ -408,7 +409,7 @@ exports.getSettings = async (req, res) => {
 
 exports.saveSettings = async (req, res) => {
     try {
-        const staffNumbers = cleanList(req.body?.staffNumbers, ten).filter((x) => x.length === 10);
+        const staffNumbers = cleanList(req.body?.staffNumbers, ten, true).filter((x) => x.length === 10);
         const s = await IntakeSetting.findOneAndUpdate({ key: 'main' }, { $set: { staffNumbers } }, { upsert: true, new: true, setDefaultsOnInsert: true });
         clearCaches();
         return res.json({ success: true, data: { staffNumbers: s.staffNumbers } });

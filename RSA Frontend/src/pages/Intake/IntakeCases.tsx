@@ -121,7 +121,7 @@ function Cases({ onPending }: { onPending: (n: number) => void }) {
 
     useEffect(() => {
         axiosInstance.get(`${BASE_URL}/company`).then((r) => setCompanies((r.data || []).map((c: any) => ({ _id: c._id, name: c.name })))).catch(() => undefined);
-        axiosInstance.get(`${BASE_URL}/servicetype`).then((r) => setServiceTypes((r.data || []).map((c: any) => ({ _id: c._id, name: c.name })))).catch(() => undefined);
+        axiosInstance.get(`${BASE_URL}/servicetype`).then((r) => setServiceTypes(toServiceOptions(r.data))).catch(() => undefined);
     }, []);
 
     const addPasted = async () => {
@@ -341,13 +341,17 @@ function CaseForm({ item, companies, serviceTypes, onDone, onOpenBooking }: {
 // ------------------------------------------------------------------------------------------------
 const emptyRule = (): Rule => ({ name: '', company: '', active: true, casePrefixes: [], keywords: [], senders: [], serviceType: '', notes: '' });
 const listText = (v?: string[]) => (v || []).join(', ');
-const toList = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+// items can be separated by commas, slashes, semicolons or new lines
+const toList = (s: string) => s.split(/[,/;\n]+/).map((x) => x.trim()).filter(Boolean);
+const toServiceOptions = (data: any): Option[] => (Array.isArray(data) ? data : data?.data || []).map((c: any) => ({ _id: c._id, name: c.serviceName || c.name || '' })).filter((c: Option) => c._id && c.name);
 
 function Rules() {
     const [rules, setRules] = useState<Rule[]>([]);
     const [companies, setCompanies] = useState<Option[]>([]);
     const [serviceTypes, setServiceTypes] = useState<Option[]>([]);
     const [edit, setEdit] = useState<Rule | null>(null);
+    const [texts, setTexts] = useState({ prefixes: '', keywords: '', senders: '' });
+    const openEdit = (r: Rule) => { setEdit(r); setTexts({ prefixes: listText(r.casePrefixes), keywords: listText(r.keywords), senders: listText(r.senders) }); };
     const [testText, setTestText] = useState('');
     const [testResult, setTestResult] = useState<any>(null);
 
@@ -357,12 +361,19 @@ function Rules() {
     useEffect(() => {
         load();
         axiosInstance.get(`${BASE_URL}/company`).then((r) => setCompanies((r.data || []).map((c: any) => ({ _id: c._id, name: c.name })))).catch(() => undefined);
-        axiosInstance.get(`${BASE_URL}/servicetype`).then((r) => setServiceTypes((r.data || []).map((c: any) => ({ _id: c._id, name: c.name })))).catch(() => undefined);
+        axiosInstance.get(`${BASE_URL}/servicetype`).then((r) => setServiceTypes(toServiceOptions(r.data))).catch(() => undefined);
     }, [load]);
 
     const save = async () => {
         if (!edit) return;
-        const body = { ...edit, company: edit.company?._id || edit.company || null, serviceType: edit.serviceType?._id || edit.serviceType || null };
+        const body = {
+            ...edit,
+            casePrefixes: toList(texts.prefixes.replace(/\s+/g, ',')),
+            keywords: toList(texts.keywords),
+            senders: toList(texts.senders.replace(/\s+/g, ',')),
+            company: edit.company?._id || edit.company || null,
+            serviceType: edit.serviceType?._id || edit.serviceType || null,
+        };
         try {
             if (edit._id) await axiosInstance.put(`${BASE_URL}/intake/rules/${edit._id}`, body);
             else await axiosInstance.post(`${BASE_URL}/intake/rules`, body);
@@ -383,7 +394,7 @@ function Rules() {
             <div className="space-y-3">
                 <div className="flex items-center justify-between">
                     <p className="text-sm text-[#6b7280]">The case ID prefix tells the system which company a case is from (e.g. <b>TI0</b>, <b>SI0</b> → Europ Assistance, <b>AMM</b> → TVS). Keywords are used when the prefix does not match.</p>
-                    <button type="button" className="btn btn-primary btn-sm shrink-0" onClick={() => setEdit(emptyRule())}>Add company rule</button>
+                    <button type="button" className="btn btn-primary btn-sm shrink-0" onClick={() => openEdit(emptyRule())}>Add company rule</button>
                 </div>
                 {edit && (
                     <div className="panel space-y-3">
@@ -394,12 +405,12 @@ function Rules() {
                                 <select className="form-select" value={edit.company?._id || edit.company || ''} onChange={(e) => setEdit({ ...edit, company: e.target.value })}>
                                     <option value="">— choose —</option>{withCurrent(companies, edit.company).map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
                                 </select></label>
-                            <label className="text-sm"><span className="mb-1 block font-medium">Case ID prefixes (comma separated)</span>
-                                <input className="form-input uppercase" value={listText(edit.casePrefixes)} onChange={(e) => setEdit({ ...edit, casePrefixes: toList(e.target.value) })} placeholder="TI0, SI0" /></label>
+                            <label className="text-sm"><span className="mb-1 block font-medium">Case ID prefixes (separate with , or /)</span>
+                                <input className="form-input uppercase" value={texts.prefixes} onChange={(e) => setTexts({ ...texts, prefixes: e.target.value })} placeholder="TI0, SI0  or  TI0/SI0" /></label>
                             <label className="text-sm"><span className="mb-1 block font-medium">Keywords in the message (optional)</span>
-                                <input className="form-input" value={listText(edit.keywords)} onChange={(e) => setEdit({ ...edit, keywords: toList(e.target.value) })} placeholder="Europ Assistance" /></label>
+                                <input className="form-input" value={texts.keywords} onChange={(e) => setTexts({ ...texts, keywords: e.target.value })} placeholder="Europ Assistance" /></label>
                             <label className="text-sm"><span className="mb-1 block font-medium">Company coordinator WhatsApp numbers</span>
-                                <input className="form-input" value={listText(edit.senders)} onChange={(e) => setEdit({ ...edit, senders: toList(e.target.value) })} placeholder="9136152374" />
+                                <input className="form-input" value={texts.senders} onChange={(e) => setTexts({ ...texts, senders: e.target.value })} placeholder="9136152374" />
                                 <span className="text-xs text-[#6b7280]">Cases from these numbers are taken in directly.</span></label>
                             <label className="text-sm"><span className="mb-1 block font-medium">Default service type (optional)</span>
                                 <select className="form-select" value={edit.serviceType?._id || edit.serviceType || ''} onChange={(e) => setEdit({ ...edit, serviceType: e.target.value })}>
@@ -430,7 +441,7 @@ function Rules() {
                                         <td className="p-3 text-xs">{listText(r.senders) || '—'}</td>
                                         <td className="p-3">
                                             <div className="flex justify-end gap-2">
-                                                <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => setEdit({ ...r })}>Edit</button>
+                                                <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => openEdit({ ...r })}>Edit</button>
                                                 <button type="button" className="btn btn-outline-danger btn-sm" onClick={() => remove(r)}>Delete</button>
                                             </div>
                                         </td>

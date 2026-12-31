@@ -155,9 +155,9 @@ function matchRule(rules, parsed, text) {
     for (const r of rules || []) {
         if (r.active === false) continue;
         let score = 0;
-        const prefixes = (r.casePrefixes || []).map((p) => String(p || '').trim()).filter(Boolean);
+        const prefixes = (r.casePrefixes || []).flatMap((p) => String(p || '').split(/[,/;\s]+/)).map((p) => p.trim()).filter(Boolean);
         if (prefixes.some((p) => ids.some((id) => id.toUpperCase().startsWith(p.toUpperCase()) || upperNoO(id).startsWith(upperNoO(p))))) score = 3;
-        else if ((r.keywords || []).some((k) => String(k || '').trim() && lowerText.includes(String(k).trim().toLowerCase()))) score = 2;
+        else if ((r.keywords || []).flatMap((k) => String(k || '').split(/[,/;\n]+/)).some((k) => String(k || '').trim() && lowerText.includes(String(k).trim().toLowerCase()))) score = 2;
         if (score > bestScore) { best = r; bestScore = score; }
     }
     return best;
