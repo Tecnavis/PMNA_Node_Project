@@ -10,17 +10,17 @@
 // Label names each field is known by. A company rule can add more (rule.extraLabels).
 const DEFAULT_LABELS = {
     caseId: ['case id', 'caseid', 'case no', 'case number', 'case ref', 'job id', 'job no', 'ticket id', 'ticket no', 'reference no', 'ref no', 'claim no', 'sr no', 'service request no'],
-    customerName: ['customer name', 'customer', 'name of customer', 'cust name', 'caller name'],
-    phone: ['contact no', 'contact number', 'customer ph no', 'customer phone', 'customer phone no', 'customer mobile', 'customer mobile no', 'customer contact', 'customer contact no', 'mobile', 'mobile no', 'phone', 'phone no', 'ph no', 'cust ph no', 'caller no', 'caller number'],
-    vehicleNumber: ['vehicle no', 'vehicle number', 'vehicle reg no', 'vehicle registration no', 'registration no', 'registration number', 'reg no', 'regn no', 'veh no'],
+    customerName: ['customer name', 'customer', 'name of customer', 'cust name', 'cus name', 'caller name', 'name', 'client contact name'],
+    phone: ['cus no', 'cus mob', 'cus mobile', 'cus ph', 'cus phone', 'cus contact', 'cust no', 'cust mob', 'customer no', 'customer number', 'mob', 'mob no', 'contact', 'whatsapp no', 'contact no', 'contact number', 'customer ph no', 'customer phone', 'customer phone no', 'customer mobile', 'customer mobile no', 'customer contact', 'customer contact no', 'mobile', 'mobile no', 'phone', 'phone no', 'ph no', 'cust ph no', 'caller no', 'caller number'],
+    vehicleNumber: ['veh no', 'veh number', 'veh reg no', 'vehicle reg', 'reg number', 'vehicle no', 'vehicle number', 'vehicle reg no', 'vehicle registration no', 'registration no', 'registration number', 'reg no', 'regn no', 'veh no'],
     make: ['make', 'brand', 'vehicle make'],
-    model: ['model', 'vehicle model', 'model name'],
+    model: ['model', 'vehicle model', 'model name', 'veh mod', 'veh model', 'vehicle mod'],
     variant: ['segment', 'variant'],
     vin: ['vin no', 'vin', 'vin number', 'chassis no', 'chassis number'],
-    problem: ['breakdown reason', 'vehicle issue', 'issue', 'problem', 'complaint', 'fault', 'breakdown issue', 'nature of breakdown', 'reason'],
-    pickup: ['breakdown location', 'bd location', 'incident location', 'pickup location', 'pick up location', 'location', 'vehicle location', 'breakdown address', 'bd address'],
+    problem: ['breakdown reason', 'vehicle issue', 'issue', 'issue type', 'bd reason', 'problem', 'complaint', 'fault', 'breakdown issue', 'nature of breakdown', 'reason'],
+    pickup: ['bd loc', 'bd place', 'breakdown loc', 'breakdown place', 'incident loc', 'pickup', 'pick up', 'pickup loc', 'customer location', 'breakdown location', 'bd location', 'incident location', 'pickup location', 'pick up location', 'location', 'vehicle location', 'breakdown address', 'bd address'],
     dropName: ['workshop name', 'dealer name', 'workshop', 'dealer', 'drop dealer'],
-    drop: ['workshop drop location address', 'drop location', 'drop address', 'drop location address', 'workshop address', 'dealer address', 'destination', 'drop'],
+    drop: ['drp loc', 'drp location', 'drop loc', 'drop point', 'drp', 'dealer location', 'workshop location', 'workshop drop location address', 'drop location', 'drop address', 'drop location address', 'workshop address', 'dealer address', 'destination', 'drop'],
     service: ['service required', 'service', 'service type', 'service requested'],
     fleetType: ['fleet type', 'vehicle type', 'tow type'],
     eta: ['eta', 'expected time', 'reach time'],
@@ -141,14 +141,14 @@ function parseCaseMessage(text, rule) {
     // if the phone was written under another label (or only in the text), find it anyway
     if (!fields.phone && raw.phone) fields.phone = phoneFrom(String(raw.phone).replace(/^0+/, ''));
 
-    return { fields, secondaryIds: ids.rest, extraLines: extraLines.slice(0, 30), labelled };
+    return { fields, secondaryIds: ids.rest, extraLines: extraLines.slice(0, 30), labelled, rawCaseId: clean(raw.caseId || '').toUpperCase() };
 }
 
 const upperNoO = (s) => String(s || '').toUpperCase().replace(/O/g, '0'); // "SIO" and "SI0" are the same prefix
 
 /** Picks the company rule for a message: case-ID prefix first, then keywords. */
 function matchRule(rules, parsed, text) {
-    const ids = [parsed.fields.caseId, ...(parsed.secondaryIds || [])].filter(Boolean);
+    const ids = [parsed.fields.caseId, ...(parsed.secondaryIds || []), parsed.rawCaseId].filter(Boolean);
     const lowerText = String(text || '').toLowerCase();
     let best = null;
     let bestScore = 0;
