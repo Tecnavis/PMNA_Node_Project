@@ -24,6 +24,8 @@ const ACTIONS = {
     'tracking.share': 'Share live tracking links with customers',
     'dispatch.approve': 'Approve dispatch suggestions',
     'executives.assign': 'Give showrooms and tasks to marketing executives',
+    // not set = admin and verifier staff only (see Controller/intake.js canDelete)
+    'intake.delete': 'Delete WhatsApp cases before approval',
 };
 
 const isKey = (k) => typeof k === 'string' && k.length <= 120 && (Object.prototype.hasOwnProperty.call(ACTIONS, k) || /^page:\/[A-Za-z0-9/_-]*$/.test(k));

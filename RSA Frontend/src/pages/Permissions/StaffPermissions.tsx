@@ -88,7 +88,8 @@ const StaffPermissions: React.FC = () => {
         const v = rolePerms[pageKey(path)];
         return typeof v === 'boolean' ? v : def;
     };
-    const inheritedAction = (key: string) => (mode === 'roles' ? true : typeof rolePerms[key] === 'boolean' ? rolePerms[key] : true);
+    const actionDefault = (key: string) => { const a = ACTIONS.find((x) => x.key === key); return a?.def ? a.def(roleName) : true; };
+    const inheritedAction = (key: string) => (mode === 'roles' ? actionDefault(key) : typeof rolePerms[key] === 'boolean' ? rolePerms[key] : actionDefault(key));
 
     const setKey = (key: string, v: Tri) =>
         setDraft((d) => {

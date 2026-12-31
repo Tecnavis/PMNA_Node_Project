@@ -67,10 +67,10 @@ const RULES = [
 
     // WhatsApp case intake: admin website only (POST /intake/whatsapp uses its own secret key)
     [['GET'], /^\/intake(\/.*)?$/, { roles: ADMIN_SITE, strict: true }],
-    [['POST'], /^\/intake\/(paste|test|rules)\/?$/, { roles: ADMIN_SITE, strict: true }],
+    [['POST'], /^\/intake\/(paste|test|rules|rules\/merge)\/?$/, { roles: ADMIN_SITE, strict: true }],
     [['POST'], new RegExp(`^/intake/${ID}/(book|reject|reopen)/?$`), { roles: ADMIN_SITE, strict: true }],
     [['PUT'], new RegExp(`^/intake/(settings|${ID}|rules/${ID})/?$`), { roles: ADMIN_SITE, strict: true }],
-    [['DELETE'], new RegExp(`^/intake/rules/${ID}/?$`), { roles: ADMIN_SITE, strict: true }],
+    [['DELETE'], new RegExp(`^/intake/(rules/)?${ID}/?$`), { roles: ADMIN_SITE, strict: true }],
     [['PUT'], /^\/point(\/showroom)?\/?$/, { roles: ADMIN_SITE }],
 
     // vehicles & compliance papers

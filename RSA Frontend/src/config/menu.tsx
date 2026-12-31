@@ -150,7 +150,7 @@ export const MENU: MenuEntry[] = [
 ];
 
 /** Actions an admin can allow/block. The server enforces these too. */
-export const ACTIONS: { key: string; label: string; hint?: string }[] = [
+export const ACTIONS: { key: string; label: string; hint?: string; def?: (role: string) => boolean }[] = [
     { key: 'booking.create', label: 'Create bookings' },
     { key: 'booking.edit', label: 'Edit bookings', hint: 'Details, driver, photos, file number' },
     { key: 'booking.cancel', label: 'Cancel bookings' },
@@ -163,6 +163,7 @@ export const ACTIONS: { key: string; label: string; hint?: string }[] = [
     { key: 'masterdata.manage', label: 'Edit companies, showrooms, service types, base locations, petrol pumps, vehicles, rewards' },
     { key: 'tracking.share', label: 'Share live tracking links with customers' },
     { key: 'dispatch.approve', label: 'Approve dispatch suggestions' },
+    { key: 'intake.delete', label: 'Delete WhatsApp cases before approval', hint: 'On for verifiers unless changed here', def: (role) => /verifier/i.test(role || '') },
 ];
 
 export const pageKey = (path: string) => `page:${path}`;

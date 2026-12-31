@@ -47,7 +47,7 @@ const intakeMessageSchema = new mongoose.Schema({
     missing: { type: [String], default: [] },                      // important fields not found
     status: {
         type: String,
-        enum: ['review', 'booked', 'duplicate', 'rejected', 'ignored'],
+        enum: ['review', 'booked', 'duplicate', 'rejected', 'ignored', 'deleted'],
         default: 'review',
         index: true,
     },

@@ -14,7 +14,7 @@ type Intake = {
     rule?: { _id: string; name: string; serviceType?: string } | null;
     company?: { _id: string; name: string } | null;
     fields: Fields; secondaryIds: string[]; extraLines: string[]; missing: string[];
-    status: 'review' | 'booked' | 'duplicate' | 'rejected' | 'ignored'; reason: string;
+    status: 'review' | 'booked' | 'duplicate' | 'rejected' | 'ignored' | 'deleted'; reason: string;
     booking?: string | null; fileNumber: string; handledByName: string; createdAt: string; handledAt?: string;
 };
 type Rule = {
@@ -37,10 +37,11 @@ const STATUS: Record<Intake['status'], { label: string; tone: string }> = {
     duplicate: { label: 'Duplicate', tone: 'bg-danger/10 text-danger' },
     rejected: { label: 'Rejected', tone: 'bg-[#e5e7eb] text-[#4b5563]' },
     ignored: { label: 'Ignored', tone: 'bg-[#e5e7eb] text-[#4b5563]' },
+    deleted: { label: 'Deleted', tone: 'bg-danger/10 text-danger' },
 };
 const TABS: { key: string; label: string }[] = [
     { key: 'review', label: 'To approve' }, { key: 'booked', label: 'Booked' }, { key: 'duplicate', label: 'Duplicates' },
-    { key: 'rejected', label: 'Rejected' }, { key: 'all', label: 'All' },
+    { key: 'rejected', label: 'Rejected' }, { key: 'deleted', label: 'Deleted' }, { key: 'all', label: 'All' },
 ];
 const fmt = (d?: string) => (d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const errMsg = (e: any, f: string) => e?.response?.data?.message || f;
@@ -84,6 +85,7 @@ function Cases({ onPending }: { onPending: (n: number) => void }) {
     const [tab, setTab] = useState('review');
     const [search, setSearch] = useState('');
     const [rows, setRows] = useState<Intake[]>([]);
+    const [canDelete, setCanDelete] = useState(false);
     const [loading, setLoading] = useState(true);
     const [openId, setOpenId] = useState<string | null>(null);
     const [companies, setCompanies] = useState<Option[]>([]);
@@ -99,6 +101,7 @@ function Cases({ onPending }: { onPending: (n: number) => void }) {
                 axiosInstance.get(`${BASE_URL}/intake/pending-count`),
             ]);
             setRows(list.data?.data || []);
+            setCanDelete(!!list.data?.canDelete);
             onPending(Number(count.data?.count) || 0);
         } catch (e) {
             setRows([]);
@@ -190,7 +193,7 @@ function Cases({ onPending }: { onPending: (n: number) => void }) {
                                 {r.status === 'booked' && <span className="w-full text-xs text-success">Booked as {r.fileNumber}{r.handledByName ? ` by ${r.handledByName}` : ''} · {fmt(r.handledAt)}</span>}
                             </button>
                             {openId === r._id && (
-                                <CaseForm key={r._id} item={r} companies={companies} serviceTypes={serviceTypes}
+                                <CaseForm key={r._id} item={r} companies={companies} serviceTypes={serviceTypes} canDelete={canDelete}
                                     onDone={(bookingId) => { load(); if (bookingId) setOpenId(null); }}
                                     onOpenBooking={(id) => navigate(`/add-booking/${id}`)} />
                             )}
@@ -202,8 +205,8 @@ function Cases({ onPending }: { onPending: (n: number) => void }) {
     );
 }
 
-function CaseForm({ item, companies, serviceTypes, onDone, onOpenBooking }: {
-    item: Intake; companies: Option[]; serviceTypes: Option[];
+function CaseForm({ item, companies, serviceTypes, canDelete, onDone, onOpenBooking }: {
+    item: Intake; companies: Option[]; serviceTypes: Option[]; canDelete: boolean;
     onDone: (bookingId?: string) => void; onOpenBooking: (id: string) => void;
 }) {
     const [f, setF] = useState<Fields>({ ...item.fields });
@@ -213,7 +216,7 @@ function CaseForm({ item, companies, serviceTypes, onDone, onOpenBooking }: {
     const [dropLatLng, setDropLatLng] = useState('');
     const [note, setNote] = useState('');
     const [busy, setBusy] = useState(false);
-    const editable = item.status !== 'booked';
+    const editable = item.status !== 'booked' && item.status !== 'deleted';
     const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }));
 
     const problems = useMemo(() => {
@@ -259,6 +262,16 @@ function CaseForm({ item, companies, serviceTypes, onDone, onOpenBooking }: {
         const r = await Swal.fire({ title: 'Reject this case?', input: 'text', inputPlaceholder: 'Reason (optional)', showCancelButton: true, confirmButtonText: 'Reject' });
         if (!r.isConfirmed) return;
         try { await axiosInstance.post(`${BASE_URL}/intake/${item._id}/reject`, { reason: r.value || '' }); onDone(); } catch (e) { Swal.fire({ icon: 'error', title: errMsg(e, 'Could not reject') }); }
+    };
+    const remove = async () => {
+        const r = await Swal.fire({
+            icon: 'warning', title: `Delete case ${item.fields.caseId || ''}?`,
+            text: 'It moves to the Deleted list. No booking is made.',
+            input: 'text', inputPlaceholder: 'Reason (optional)',
+            showCancelButton: true, confirmButtonText: 'Delete', confirmButtonColor: '#e7515a',
+        });
+        if (!r.isConfirmed) return;
+        try { await axiosInstance.delete(`${BASE_URL}/intake/${item._id}`, { data: { reason: r.value || '' } }); onDone(); } catch (e) { Swal.fire({ icon: 'error', title: errMsg(e, 'Could not delete') }); }
     };
     const reopen = async () => {
         try { await axiosInstance.post(`${BASE_URL}/intake/${item._id}/reopen`); onDone(); } catch (e) { Swal.fire({ icon: 'error', title: errMsg(e, 'Could not reopen') }); }
@@ -322,7 +335,10 @@ function CaseForm({ item, companies, serviceTypes, onDone, onOpenBooking }: {
                             <button type="button" className="btn btn-outline-danger" disabled={busy} onClick={reject}>Reject</button>
                         </>
                     )}
-                    {['rejected', 'duplicate'].includes(item.status) && (
+                    {canDelete && item.status !== 'booked' && item.status !== 'deleted' && (
+                        <button type="button" className="btn btn-danger" disabled={busy} onClick={remove}>Delete case</button>
+                    )}
+                    {(['rejected', 'duplicate'].includes(item.status) || (item.status === 'deleted' && canDelete)) && (
                         <button type="button" className="btn btn-outline-secondary" onClick={reopen}>Move back to “To approve”</button>
                     )}
                     {editable && problems.length > 0 && <span className="text-xs text-danger">To approve: {problems.join(', ')}</span>}
@@ -380,6 +396,21 @@ function Rules() {
             setEdit(null); load();
         } catch (e) { Swal.fire({ icon: 'error', title: errMsg(e, 'Could not save') }); }
     };
+    // companies that have more than one rule
+    const dupGroups = useMemo(() => {
+        const n = new Map<string, number>();
+        rules.forEach((r) => { const k = r.company?._id || r.company || `n:${(r.name || '').trim().toLowerCase()}`; n.set(String(k), (n.get(String(k)) || 0) + 1); });
+        return [...n.values()].filter((x) => x > 1).length;
+    }, [rules]);
+    const merge = async () => {
+        const ok = await Swal.fire({ icon: 'question', title: 'Merge rules of the same company?', text: `${dupGroups} compan${dupGroups === 1 ? 'y has' : 'ies have'} more than one rule. Their prefixes, keywords and numbers are combined into one rule each. Past cases are kept.`, showCancelButton: true, confirmButtonText: 'Merge' });
+        if (!ok.isConfirmed) return;
+        try {
+            const r = await axiosInstance.post(`${BASE_URL}/intake/rules/merge`);
+            Swal.fire({ toast: true, position: 'top-end', timer: 2500, showConfirmButton: false, icon: 'success', title: `Merged — ${r.data?.removed || 0} extra rule(s) combined` });
+            load();
+        } catch (e) { Swal.fire({ icon: 'error', title: errMsg(e, 'Could not merge') }); }
+    };
     const remove = async (r: Rule) => {
         const ok = await Swal.fire({ title: `Delete the rule “${r.name}”?`, text: 'Cases already received keep their company.', showCancelButton: true, confirmButtonText: 'Delete', icon: 'warning' });
         if (!ok.isConfirmed) return;
@@ -394,10 +425,15 @@ function Rules() {
             <div className="space-y-3">
                 <div className="flex items-center justify-between">
                     <p className="text-sm text-[#6b7280]">The case ID prefix tells the system which company a case is from (e.g. <b>TI0</b>, <b>SI0</b> → Europ Assistance, <b>AMM</b> → TVS). Keywords are used when the prefix does not match.</p>
-                    <button type="button" className="btn btn-primary btn-sm shrink-0" onClick={() => openEdit(emptyRule())}>Add company rule</button>
+                    <div className="flex shrink-0 gap-2">
+                        {dupGroups > 0 && <button type="button" className="btn btn-outline-primary btn-sm" onClick={merge}>Merge same company ({dupGroups})</button>}
+                        <button type="button" className="btn btn-primary btn-sm" onClick={() => openEdit(emptyRule())}>Add company rule</button>
+                    </div>
                 </div>
                 {edit && (
-                    <div className="panel space-y-3">
+                    <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto bg-black/50 p-4" onClick={() => setEdit(null)}>
+                    <div className="panel my-10 w-full max-w-3xl space-y-3" onClick={(e) => e.stopPropagation()}>
+                        <div className="text-lg font-semibold">{edit._id ? `Edit rule: ${edit.name}` : 'Add company rule'}</div>
                         <div className="grid gap-3 sm:grid-cols-2">
                             <label className="text-sm"><span className="mb-1 block font-medium">Name</span>
                                 <input className="form-input" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder="Europ Assistance" /></label>
@@ -424,6 +460,7 @@ function Rules() {
                             <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => setEdit(null)}>Cancel</button>
                             <button type="button" className="btn btn-primary btn-sm" onClick={save}>Save</button>
                         </div>
+                    </div>
                     </div>
                 )}
                 {rules.length === 0 && !edit ? (

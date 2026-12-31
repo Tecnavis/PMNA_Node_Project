@@ -29,6 +29,22 @@ const actor = (req) => {
     const u = req.user || {};
     return { id: String(u.id || u._id || ''), name: u.name || u.user?.name || '' };
 };
+/** Admin and verifier staff may delete cases; any staff member can be allowed/blocked in Staff Permissions. */
+async function canDelete(req) {
+    const u = req.user || {};
+    const adminRole = String(u.user?.role || '').toLowerCase();
+    if (adminRole === 'admin') return true;
+    if (u.role !== 'Staff' || !u.id) return false;
+    try {
+        const p = await require('../services/permissions').forStaff(u.id);
+        const v = p?.merged?.['intake.delete'];
+        if (typeof v === 'boolean') return v;
+        return /verifier/i.test(p?.role?.name || '');
+    } catch (e) {
+        return false;
+    }
+}
+
 const fail = (res, e) => {
     console.error('[intake]', e.message);
     return res.status(e.status || 500).json({ success: false, message: e.status ? e.message : 'Something went wrong, please try again' });
@@ -150,7 +166,7 @@ exports.paste = async (req, res) => {
 exports.list = async (req, res) => {
     try {
         const status = String(req.query.status || 'review');
-        const q = status === 'all' ? {} : { status };
+        const q = status === 'all' ? { status: { $ne: 'deleted' } } : { status };
         const limit = Math.min(Number(req.query.limit) || 50, 200);
         const page = Math.max(Number(req.query.page) || 1, 1);
         if (req.query.search) {
@@ -162,7 +178,7 @@ exports.list = async (req, res) => {
                 .populate('company', 'name').populate('rule', 'name serviceType').lean(),
             IntakeMessage.countDocuments(q),
         ]);
-        return res.json({ success: true, data, total, page, limit });
+        return res.json({ success: true, data, total, page, limit, canDelete: await canDelete(req) });
     } catch (e) { return fail(res, e); }
 };
 
@@ -315,12 +331,30 @@ exports.reject = async (req, res) => {
 
 exports.reopen = async (req, res) => {
     try {
+        const cur = await IntakeMessage.findById(req.params.id).select('status').lean();
+        if (cur?.status === 'deleted' && !(await canDelete(req))) return res.status(403).json({ success: false, message: 'Your account is not allowed to restore deleted cases' });
         const doc = await IntakeMessage.findOneAndUpdate(
-            { _id: req.params.id, status: { $in: ['rejected', 'duplicate', 'ignored'] } },
+            { _id: req.params.id, status: { $in: ['rejected', 'duplicate', 'ignored', 'deleted'] } },
             { $set: { status: 'review', reason: '', handledAt: null } },
             { new: true },
         );
         if (!doc) return res.status(404).json({ success: false, message: 'Not found' });
+        alertOffice(doc);
+        return res.json({ success: true, data: doc });
+    } catch (e) { return fail(res, e); }
+};
+
+/** Delete a case before approval. Kept in the "Deleted" list with who and when (nothing is wiped). */
+exports.remove = async (req, res) => {
+    try {
+        if (!(await canDelete(req))) return res.status(403).json({ success: false, message: 'Your account is not allowed to delete WhatsApp cases' });
+        const who = actor(req);
+        const doc = await IntakeMessage.findOneAndUpdate(
+            { _id: req.params.id, status: { $in: ['review', 'duplicate', 'rejected', 'ignored'] } },
+            { $set: { status: 'deleted', reason: `Deleted${who.name ? ` by ${who.name}` : ''}${req.body?.reason ? `: ${String(req.body.reason).slice(0, 200)}` : ''}`, handledBy: who.id, handledByName: who.name, handledAt: new Date() } },
+            { new: true },
+        );
+        if (!doc) return res.status(400).json({ success: false, message: 'Only cases that are not booked can be deleted' });
         alertOffice(doc);
         return res.json({ success: true, data: doc });
     } catch (e) { return fail(res, e); }
@@ -385,6 +419,48 @@ exports.deleteRule = async (req, res) => {
         await IntakeRule.deleteOne({ _id: req.params.id }); // past cases keep their company
         clearCaches();
         return res.json({ success: true });
+    } catch (e) { return fail(res, e); }
+};
+
+/** Merge rules of the same company into one (prefixes, keywords, numbers combined). Past cases point to the kept rule. */
+exports.mergeRules = async (req, res) => {
+    try {
+        const rules = await IntakeRule.find().sort({ createdAt: 1 }).lean();
+        const groups = new Map();
+        for (const r of rules) {
+            const key = r.company ? `c:${r.company}` : `n:${String(r.name || '').trim().toLowerCase()}`;
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(r);
+        }
+        const uniq = (arr) => [...new Set(arr.filter(Boolean))];
+        let merged = 0;
+        let removed = 0;
+        for (const list of groups.values()) {
+            if (list.length < 2) continue;
+            const [keep, ...rest] = list;
+            const extraLabels = {};
+            for (const r of list) {
+                for (const [k, v] of Object.entries(r.extraLabels || {})) extraLabels[k] = uniq([...(extraLabels[k] || []), ...[].concat(v || [])]);
+            }
+            const restIds = rest.map((r) => r._id);
+            await IntakeRule.updateOne({ _id: keep._id }, {
+                $set: {
+                    casePrefixes: uniq(list.flatMap((r) => (r.casePrefixes || []).flatMap((p) => String(p).toUpperCase().split(/[,/;\s]+/)))).slice(0, 50),
+                    keywords: uniq(list.flatMap((r) => r.keywords || [])).slice(0, 50),
+                    senders: uniq(list.flatMap((r) => r.senders || [])).slice(0, 50),
+                    extraLabels,
+                    serviceType: keep.serviceType || list.find((r) => r.serviceType)?.serviceType || null,
+                    active: list.some((r) => r.active !== false),
+                    notes: uniq(list.map((r) => r.notes)).join(' | ').slice(0, 500),
+                },
+            });
+            await IntakeMessage.updateMany({ rule: { $in: restIds } }, { $set: { rule: keep._id } });
+            await IntakeRule.deleteMany({ _id: { $in: restIds } });
+            merged++;
+            removed += restIds.length;
+        }
+        clearCaches();
+        return res.json({ success: true, merged, removed });
     } catch (e) { return fail(res, e); }
 };
 
