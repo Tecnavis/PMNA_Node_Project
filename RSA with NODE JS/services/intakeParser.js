@@ -85,7 +85,7 @@ const tidyAddress = (v) => clean(String(v || '')
  * @param {object} [rule] optional company rule (extraLabels used)
  * @returns {{ fields: object, secondaryIds: string[], extraLines: string[], labelled: number }}
  */
-function parseCaseMessage(text, rule) {
+function parseCaseMessage(text, rule, opts = {}) {
     const index = buildLabelIndex(rule?.extraLabels);
     const raw = {};
     const extraLines = [];
@@ -141,7 +141,62 @@ function parseCaseMessage(text, rule) {
     // if the phone was written under another label (or only in the text), find it anyway
     if (!fields.phone && raw.phone) fields.phone = phoneFrom(String(raw.phone).replace(/^0+/, ''));
 
-    return { fields, secondaryIds: ids.rest, extraLines: extraLines.slice(0, 30), labelled, rawCaseId: clean(raw.caseId || '').toUpperCase() };
+    let guessed = false;
+    if (!fields.caseId || labelled < 2) guessed = fillUnlabelled(text, fields, opts.prefixes || [], labelled < 2);
+    // a message without labels has been read piece by piece; its lines are not "other details"
+    if (guessed && labelled < 2) extraLines.length = 0;
+
+    return { fields, secondaryIds: ids.rest, extraLines: extraLines.slice(0, 30), labelled, guessed, rawCaseId: clean(raw.caseId || '').toUpperCase() };
+}
+
+// ---- messages without labels (values copied from a company portal / spreadsheet) ----------
+const VIN_RE = /^(?=.*\d)(?=.*[A-Z])[A-HJ-NPR-Z0-9]{17}$/;
+const REG_RE = /^[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{3,4}$|^\d{2}BH\d{4}[A-Z]{1,2}$/;
+
+/**
+ * "ATKMF270071069  MBJUYML1STG231534  Urban Cruiser Hyryder  Panangangara VENGALAM  KL53W8176"
+ * Case ID = a token that starts with a company prefix (or letters followed by many digits),
+ * VIN = 17 letters/digits, vehicle number = Indian registration, mobile = 10 digits.
+ * The remaining pieces: first = model, the rest = pickup place. The office checks them before approving.
+ */
+function fillUnlabelled(text, fields, prefixes, unlabelledMessage = true) {
+    const pre = prefixes.map((p) => String(p || '').toUpperCase().trim()).filter(Boolean).sort((a, b) => b.length - a.length);
+    // pieces: each line, and each tab / 2+ spaces separated cell
+    const pieces = String(text || '').replace(/\r/g, '').split(/\n|\t| {2,}/).map((x) => clean(x)).filter(Boolean);
+    const rest = [];
+    let found = false;
+    for (const piece of pieces) {
+        if (!unlabelledMessage && LABEL_LINE.test(piece)) continue;
+        const words = piece.split(/\s+/);
+        const left = [];
+        for (const w0 of words) {
+            const w = w0.toUpperCase().replace(/[^A-Z0-9#-]/g, '');
+            const bare = w.replace(/-/g, '');
+            if (!fields.caseId && w.length >= 6 && /\d{4,}/.test(w) && (pre.some((p) => w.startsWith(p) || upperNoO(w).startsWith(upperNoO(p))) || (!pre.length && /^[A-Z#]{2,8}\d{6,}$/.test(w)))) {
+                fields.caseId = w.replace(/^#/, pre.includes('#') ? '#' : '');
+                found = true;
+                continue;
+            }
+            if (!fields.vin && VIN_RE.test(bare)) { fields.vin = bare; continue; }
+            if (!fields.vehicleNumber && REG_RE.test(bare)) { fields.vehicleNumber = bare; continue; }
+            const ph = /^\+?\d[\d-]{9,13}$/.test(w0) ? phoneFrom(w0) : '';
+            if (!fields.phone && ph) { fields.phone = ph; continue; }
+            left.push(w0);
+        }
+        const t = clean(left.join(' '));
+        if (t && /[A-Za-z]/.test(t)) rest.push(t);
+    }
+    // something that identifies a case: case ID, vehicle number or chassis number
+    const identified = found || !!fields.vehicleNumber || !!fields.vin;
+    if (!identified || !unlabelledMessage) return found;
+    // one free sentence ("Swift breakdown at Tirur bus stand, call me") is the problem, not a model name
+    if (rest.length === 1 && rest[0].split(/\s+/).length > 4) {
+        if (!fields.problem) fields.problem = rest[0].replace(/[,\s]+(call|ph|phone|mob)\.?$/i, '').slice(0, 200);
+        return true;
+    }
+    if (!fields.model && rest.length) fields.model = rest.shift().slice(0, 60);
+    if (!fields.pickup && rest.length) fields.pickup = tidyAddress(rest.join(', ')).slice(0, 300);
+    return true;
 }
 
 const upperNoO = (s) => String(s || '').toUpperCase().replace(/O/g, '0'); // "SIO" and "SI0" are the same prefix
@@ -173,4 +228,13 @@ function missingFields(fields, rule) {
     return out;
 }
 
-module.exports = { parseCaseMessage, matchRule, missingFields, DEFAULT_LABELS, normLabel, phoneFrom };
+/** true when a message carries case details (not just "ok" / "hi"). */
+function looksLikeCase(parsed, text) {
+    const f = parsed.fields || {};
+    if (String(text || '').trim().length < 10) return false;
+    if (f.caseId || f.vehicleNumber || f.vin) return true;
+    if (parsed.labelled >= 2) return true;
+    return parsed.labelled >= 1 && !!(f.phone || f.pickup);
+}
+
+module.exports = { looksLikeCase, parseCaseMessage, matchRule, missingFields, DEFAULT_LABELS, normLabel, phoneFrom };

@@ -18,7 +18,7 @@ const Booking = require('../Model/booking');
 const Company = require('../Model/company');
 const ServiceType = require('../Model/serviceType');
 const { IntakeRule, IntakeSetting, IntakeMessage, FIELD_KEYS } = require('../Model/intake');
-const { parseCaseMessage, matchRule, missingFields, phoneFrom } = require('../services/intakeParser');
+const { parseCaseMessage, matchRule, missingFields, phoneFrom, looksLikeCase } = require('../services/intakeParser');
 
 const ten = (p) => {
     const d = String(p || '').replace(/\D/g, '');
@@ -64,10 +64,12 @@ const getSetting = async () => {
 const clearCaches = () => { rulesCache = null; settingCache = null; };
 
 /** Reads a message, matches the company, checks duplicates. Returns the fields for an IntakeMessage. */
+const prefixesOf = (rules) => (rules || []).filter((r) => r.active !== false).flatMap((r) => (r.casePrefixes || []).flatMap((p) => String(p).split(/[,/;\s]+/))).filter(Boolean);
+
 async function readMessage(text, rules) {
-    let parsed = parseCaseMessage(text);
+    let parsed = parseCaseMessage(text, null, { prefixes: prefixesOf(rules) });
     const rule = matchRule(rules, parsed, text);
-    if (rule && rule.extraLabels && Object.keys(rule.extraLabels).length) parsed = parseCaseMessage(text, rule); // company's own labels
+    if (rule && rule.extraLabels && Object.keys(rule.extraLabels).length) parsed = parseCaseMessage(text, rule, { prefixes: prefixesOf(rules) }); // company's own labels
     let status = 'review';
     let reason = '';
     if (parsed.fields.caseId) {
@@ -154,13 +156,15 @@ exports.fromConnect = async (req, res) => {
         if (id && await IntakeMessage.exists({ externalId: String(id) })) return res.json({ handled: true, duplicate: true });
 
         // a listed number that sends "hi" or a photo: not a case, let Connect handle it
-        const parsed = parseCaseMessage(body);
-        if (!parsed.fields.caseId && parsed.labelled < 3) return res.json({ handled: false });
+        const parsed = parseCaseMessage(body, null, { prefixes: prefixesOf(rules) });
+        if (!looksLikeCase(parsed, body)) return res.json({ handled: false });
 
         const { doc, ruleName } = await saveMessage({ text: body, from: sender, senderName: name, source: 'whatsapp', externalId: id ? String(id) : '' }, rules);
         const caseId = doc.fields.caseId || 'case';
         const reply = doc.status === 'duplicate'
             ? `RSA Kerala: ${caseId} — already received (${doc.reason}).`
+            : !doc.fields.caseId
+            ? `RSA Kerala: case${doc.fields.vehicleNumber ? ` for ${doc.fields.vehicleNumber}` : ''} received. The office will confirm the booking shortly.`
             : `RSA Kerala: ${caseId}${ruleName ? ` (${ruleName})` : ''} received. The office will confirm the booking shortly.`;
         return res.json({ handled: true, id: String(doc._id), status: doc.status, reply });
     } catch (e) {
@@ -284,8 +288,9 @@ exports.book = async (req, res) => {
             f.vin ? `VIN: ${f.vin}` : '',
             f.clientName ? `Client: ${f.clientName}` : '',
             b.note ? `Note: ${String(b.note).slice(0, 300)}` : '',
+            doc.extraLines?.length ? `Other details: ${doc.extraLines.join(' / ').slice(0, 600)}` : '',
             `Case from ${company.name} on WhatsApp`,
-        ].filter(Boolean).join(' | ').slice(0, 1500);
+        ].filter(Boolean).join(' | ').slice(0, 2000);
 
         const booking = new Booking({
             fileNumber: f.caseId,
