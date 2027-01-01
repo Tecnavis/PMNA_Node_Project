@@ -9,6 +9,7 @@ const mongoose = require('mongoose');
 const FIELD_KEYS = [
     'caseId', 'customerName', 'phone', 'vehicleNumber', 'make', 'model', 'variant', 'vin',
     'problem', 'pickup', 'dropName', 'drop', 'service', 'fleetType', 'eta', 'clientName',
+    'amount', // payment work: amount agreed with the customer
 ];
 
 /** One rule per company that sends cases. */
@@ -42,6 +43,7 @@ const intakeMessageSchema = new mongoose.Schema({
     rule: { type: mongoose.Schema.Types.ObjectId, ref: 'IntakeRule', default: null },
     company: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', default: null },
     fields: fieldsShape,                                           // what was read from the message
+    workType: { type: String, enum: ['RSAWork', 'PaymentWork'], default: 'RSAWork' }, // company case or payment work
     secondaryIds: { type: [String], default: [] },                 // e.g. "SI04086723" after "TI03765321 /"
     extraLines: { type: [String], default: [] },                   // lines that were not "Label: value"
     missing: { type: [String], default: [] },                      // important fields not found

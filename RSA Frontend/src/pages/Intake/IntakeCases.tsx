@@ -13,7 +13,7 @@ type Intake = {
     _id: string; source: 'whatsapp' | 'pasted'; from: string; senderName: string; text: string;
     rule?: { _id: string; name: string; serviceType?: string } | null;
     company?: { _id: string; name: string } | null;
-    fields: Fields; secondaryIds: string[]; extraLines: string[]; missing: string[];
+    fields: Fields; secondaryIds: string[]; extraLines: string[]; missing: string[]; workType?: 'RSAWork' | 'PaymentWork';
     status: 'review' | 'booked' | 'duplicate' | 'rejected' | 'ignored' | 'deleted'; reason: string;
     booking?: string | null; fileNumber: string; handledByName: string; createdAt: string; handledAt?: string;
 };
@@ -28,9 +28,9 @@ const FIELD_LABELS: [string, string][] = [
     ['vehicleNumber', 'Vehicle number'], ['make', 'Make'], ['model', 'Model'], ['problem', 'Problem'],
     ['pickup', 'Pickup (breakdown) location'], ['dropName', 'Drop: workshop / dealer'], ['drop', 'Drop address'],
     ['service', 'Service asked'], ['fleetType', 'Fleet type'], ['eta', 'Company ETA'],
-    ['variant', 'Variant / segment'], ['vin', 'VIN'], ['clientName', 'Client'],
+    ['variant', 'Variant / segment'], ['vin', 'VIN'], ['clientName', 'Client'], ['amount', 'Amount (₹)'],
 ];
-const MISSING_TEXT: Record<string, string> = { company: 'company', caseId: 'case ID', phone: 'mobile', pickup: 'pickup' };
+const MISSING_TEXT: Record<string, string> = { company: 'company', caseId: 'case ID', phone: 'mobile', pickup: 'pickup', amount: 'amount' };
 const STATUS: Record<Intake['status'], { label: string; tone: string }> = {
     review: { label: 'To approve', tone: 'bg-warning/15 text-warning' },
     booked: { label: 'Booked', tone: 'bg-success/15 text-success' },
@@ -179,8 +179,12 @@ function Cases({ onPending }: { onPending: (n: number) => void }) {
                         <div key={r._id} className="panel p-0 overflow-hidden">
                             <button type="button" onClick={() => setOpenId(openId === r._id ? null : r._id)} className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-[#f8f9fb] dark:hover:bg-[#1b2e4b]/40">
                                 <span className={`rounded px-2 py-0.5 text-xs font-medium ${STATUS[r.status].tone}`}>{STATUS[r.status].label}</span>
-                                <span className="font-semibold tracking-wide">{r.fields.caseId || 'No case ID'}</span>
-                                <span className="text-sm text-[#4b5563] dark:text-white-dark">{r.company?.name || r.rule?.name || <em className="text-danger">Company not known</em>}</span>
+                                <span className="font-semibold tracking-wide">{r.fields.caseId || (r.workType === 'PaymentWork' ? `${r.fields.pickup || '?'} → ${r.fields.drop || '?'}` : 'No case ID')}</span>
+                                {r.workType === 'PaymentWork' ? (
+                                    <span className="rounded bg-info/10 px-2 py-0.5 text-xs font-semibold text-info">Payment work{r.fields.amount ? ` · ₹${r.fields.amount}` : ''}</span>
+                                ) : (
+                                    <span className="text-sm text-[#4b5563] dark:text-white-dark">{r.company?.name || r.rule?.name || <em className="text-danger">Company not known</em>}</span>
+                                )}
                                 <span className="text-sm">{[r.fields.vehicleNumber, [r.fields.make, r.fields.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}</span>
                                 <span className="truncate text-sm text-[#6b7280] max-w-[22rem]">{r.fields.pickup}</span>
                                 <span className="ltr:ml-auto text-xs text-[#6b7280]">
@@ -211,6 +215,8 @@ function CaseForm({ item, companies, serviceTypes, canDelete, onDone, onOpenBook
 }) {
     const [f, setF] = useState<Fields>({ ...item.fields });
     const [company, setCompany] = useState(item.company?._id || '');
+    const [workType, setWorkType] = useState<'RSAWork' | 'PaymentWork'>(item.workType === 'PaymentWork' ? 'PaymentWork' : 'RSAWork');
+    const payment = workType === 'PaymentWork';
     const [serviceType, setServiceType] = useState(item.rule?.serviceType || '');
     const [pickupLatLng, setPickupLatLng] = useState('');
     const [dropLatLng, setDropLatLng] = useState('');
@@ -221,19 +227,20 @@ function CaseForm({ item, companies, serviceTypes, canDelete, onDone, onOpenBook
 
     const problems = useMemo(() => {
         const p: string[] = [];
-        if (!company) p.push('choose the company');
-        if (!f.caseId) p.push('enter the case ID');
+        if (!payment && !company) p.push('choose the company');
+        if (!payment && !f.caseId) p.push('enter the case ID');
+        if (payment && !(Number(String(f.amount || '').replace(/[^\d.]/g, '')) > 0)) p.push('enter the amount');
         if (String(f.phone || '').replace(/\D/g, '').length < 10) p.push('enter a 10-digit mobile');
         if (!f.pickup) p.push('enter the pickup location');
         if (pickupLatLng && !LATLNG.test(pickupLatLng)) p.push('pickup lat, long looks wrong');
         if (dropLatLng && !LATLNG.test(dropLatLng)) p.push('drop lat, long looks wrong');
         return p;
-    }, [company, f, pickupLatLng, dropLatLng]);
+    }, [company, f, pickupLatLng, dropLatLng, payment]);
 
     const save = async () => {
         setBusy(true);
         try {
-            await axiosInstance.put(`${BASE_URL}/intake/${item._id}`, { fields: f, company: company || null });
+            await axiosInstance.put(`${BASE_URL}/intake/${item._id}`, { fields: f, company: company || null, workType });
             Swal.fire({ toast: true, position: 'top-end', timer: 1800, showConfirmButton: false, icon: 'success', title: 'Saved' });
             onDone();
         } catch (e) { Swal.fire({ icon: 'error', title: errMsg(e, 'Could not save') }); } finally { setBusy(false); }
@@ -243,7 +250,7 @@ function CaseForm({ item, companies, serviceTypes, canDelete, onDone, onOpenBook
         if (problems.length) return;
         setBusy(true);
         try {
-            const r = await axiosInstance.post(`${BASE_URL}/intake/${item._id}/book`, { fields: f, company, serviceType: serviceType || undefined, pickupLatLng, dropLatLng, note });
+            const r = await axiosInstance.post(`${BASE_URL}/intake/${item._id}/book`, { fields: f, company: payment ? undefined : company, workType, serviceType: serviceType || undefined, pickupLatLng, dropLatLng, note });
             const b = r.data?.data?.booking;
             const go = await Swal.fire({
                 icon: 'success', title: `Booked: ${b?.fileNumber}`,
@@ -281,13 +288,25 @@ function CaseForm({ item, companies, serviceTypes, canDelete, onDone, onOpenBook
         <div className="grid gap-4 border-t border-[#e0e6ed] p-4 dark:border-[#1b2e4b] lg:grid-cols-[1fr_340px]">
             <div className="space-y-3">
                 <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="text-sm">
-                        <span className="mb-1 block font-medium">Company</span>
-                        <select className="form-select" value={company} disabled={!editable} onChange={(e) => setCompany(e.target.value)}>
-                            <option value="">— choose —</option>
-                            {withCurrent(companies, item.company).map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
-                        </select>
-                    </label>
+                    <div className="text-sm sm:col-span-2">
+                        <span className="mb-1 block font-medium">Type of work</span>
+                        <div className="inline-flex rounded-lg border border-[#e0e6ed] p-1 dark:border-[#1b2e4b]">
+                            {([['RSAWork', 'Company case'], ['PaymentWork', 'Payment work']] as const).map(([k, l]) => (
+                                <button key={k} type="button" disabled={!editable} onClick={() => setWorkType(k)}
+                                    className={`rounded-md px-3 py-1 text-sm font-medium ${workType === k ? 'bg-primary text-white' : 'text-[#4b5563] dark:text-white-dark'}`}>{l}</button>
+                            ))}
+                        </div>
+                        {payment && <span className="ltr:ml-3 text-xs text-[#6b7280]">No company. The file number is made automatically (PMNA-…) and the amount is saved as the total.</span>}
+                    </div>
+                    {!payment && (
+                        <label className="text-sm">
+                            <span className="mb-1 block font-medium">Company</span>
+                            <select className="form-select" value={company} disabled={!editable} onChange={(e) => setCompany(e.target.value)}>
+                                <option value="">— choose —</option>
+                                {withCurrent(companies, item.company).map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
+                            </select>
+                        </label>
+                    )}
                     <label className="text-sm">
                         <span className="mb-1 block font-medium">Service type</span>
                         <select className="form-select" value={serviceType} disabled={!editable} onChange={(e) => setServiceType(e.target.value)}>
@@ -295,9 +314,9 @@ function CaseForm({ item, companies, serviceTypes, canDelete, onDone, onOpenBook
                             {serviceTypes.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
                         </select>
                     </label>
-                    {FIELD_LABELS.map(([k, label]) => (
+                    {FIELD_LABELS.filter(([k]) => (payment ? !['clientName', 'variant', 'fleetType', 'eta', 'service'].includes(k) : k !== 'amount')).map(([k, label0]) => { const label = payment && k === 'caseId' ? 'File number (leave empty: made automatically)' : label0; return (
                         <label key={k} className={`text-sm ${['pickup', 'drop', 'problem'].includes(k) ? 'sm:col-span-2' : ''}`}>
-                            <span className="mb-1 block font-medium">{label}{item.missing.includes(k) && <span className="text-danger"> · not found</span>}</span>
+                            <span className="mb-1 block font-medium">{label}{item.missing.includes(k) && !(payment && k === 'caseId') && <span className="text-danger"> · not found</span>}</span>
                             {['pickup', 'drop'].includes(k) ? (
                                 <textarea className="form-textarea min-h-[60px]" value={f[k] || ''} disabled={!editable} onChange={(e) => set(k, e.target.value)} />
                             ) : (
@@ -316,7 +335,7 @@ function CaseForm({ item, companies, serviceTypes, canDelete, onDone, onOpenBook
                                 </div>
                             )}
                         </label>
-                    ))}
+                    ); })}
                     {editable && (
                         <label className="text-sm sm:col-span-2">
                             <span className="mb-1 block font-medium">Note for the booking (optional)</span>

@@ -68,7 +68,8 @@ const prefixesOf = (rules) => (rules || []).filter((r) => r.active !== false).fl
 
 async function readMessage(text, rules) {
     let parsed = parseCaseMessage(text, null, { prefixes: prefixesOf(rules) });
-    const rule = matchRule(rules, parsed, text);
+    const payment = parsed.workType === 'PaymentWork';
+    const rule = payment ? null : matchRule(rules, parsed, text);
     if (rule && rule.extraLabels && Object.keys(rule.extraLabels).length) parsed = parseCaseMessage(text, rule, { prefixes: prefixesOf(rules) }); // company's own labels
     let status = 'review';
     let reason = '';
@@ -78,6 +79,13 @@ async function readMessage(text, rules) {
         else if (await IntakeMessage.exists({ 'fields.caseId': parsed.fields.caseId, status: 'review' })) {
             status = 'duplicate'; reason = `Case ${parsed.fields.caseId} is already waiting for approval`;
         }
+    } else if (payment && parsed.fields.phone) {
+        // the same payment work sent twice within 6 hours
+        const same = await IntakeMessage.exists({
+            workType: 'PaymentWork', 'fields.phone': parsed.fields.phone, 'fields.pickup': parsed.fields.pickup,
+            status: { $in: ['review', 'booked'] }, createdAt: { $gte: new Date(Date.now() - 6 * 3600000) },
+        });
+        if (same) { status = 'duplicate'; reason = `Payment work for ${parsed.fields.phone} from ${parsed.fields.pickup} was already received`; }
     }
     return {
         rule: rule?._id || null,
@@ -85,7 +93,8 @@ async function readMessage(text, rules) {
         fields: parsed.fields,
         secondaryIds: parsed.secondaryIds,
         extraLines: parsed.extraLines,
-        missing: missingFields(parsed.fields, rule),
+        missing: missingFields(parsed.fields, rule, parsed.workType),
+        workType: parsed.workType || 'RSAWork',
         status,
         reason,
         labelled: parsed.labelled,
@@ -107,7 +116,7 @@ async function saveMessage({ text, from, senderName, source, externalId }, rules
         source, from: ten(from), senderName: String(senderName || '').slice(0, 80), externalId: externalId || '',
         text: String(text).slice(0, 5000),
         rule: r.rule, company: r.company, fields: r.fields, secondaryIds: r.secondaryIds,
-        extraLines: r.extraLines, missing: r.missing, status: r.status, reason: r.reason,
+        extraLines: r.extraLines, missing: r.missing, status: r.status, reason: r.reason, workType: r.workType,
     });
     alertOffice(doc);
     if (source === 'whatsapp') {
@@ -161,8 +170,11 @@ exports.fromConnect = async (req, res) => {
 
         const { doc, ruleName } = await saveMessage({ text: body, from: sender, senderName: name, source: 'whatsapp', externalId: id ? String(id) : '' }, rules);
         const caseId = doc.fields.caseId || 'case';
+        const pw = doc.workType === 'PaymentWork';
         const reply = doc.status === 'duplicate'
-            ? `RSA Kerala: ${caseId} — already received (${doc.reason}).`
+            ? `RSA Kerala: ${pw ? 'this payment work' : caseId} — already received (${doc.reason}).`
+            : pw
+            ? `RSA Kerala: payment work ${doc.fields.pickup} → ${doc.fields.drop}${doc.fields.amount ? ` (₹${doc.fields.amount})` : ''} received. The office will confirm the booking shortly.`
             : !doc.fields.caseId
             ? `RSA Kerala: case${doc.fields.vehicleNumber ? ` for ${doc.fields.vehicleNumber}` : ''} received. The office will confirm the booking shortly.`
             : `RSA Kerala: ${caseId}${ruleName ? ` (${ruleName})` : ''} received. The office will confirm the booking shortly.`;
@@ -234,7 +246,8 @@ exports.update = async (req, res) => {
         const f = pickFields(req.body?.fields);
         for (const [k, v] of Object.entries(f)) doc.fields[k] = v;
         if (req.body?.company !== undefined) doc.company = isId(req.body.company) ? req.body.company : null;
-        doc.missing = missingFields(doc.fields, doc.company ? {} : null);
+        if (['RSAWork', 'PaymentWork'].includes(req.body?.workType)) doc.workType = req.body.workType;
+        doc.missing = missingFields(doc.fields, doc.company ? {} : null, doc.workType);
         await doc.save();
         return res.json({ success: true, data: doc });
     } catch (e) { return fail(res, e); }
@@ -250,11 +263,20 @@ exports.book = async (req, res) => {
     try {
         const b = req.body || {};
         const f = { ...(doc.toObject().fields || {}), ...pickFields(b.fields) };
-        const companyId = isId(b.company) ? b.company : doc.company;
-        if (!companyId) { await unlock(); return res.status(400).json({ success: false, message: 'Choose the company' }); }
-        const company = await Company.findById(companyId).select('_id name').lean();
-        if (!company) { await unlock(); return res.status(400).json({ success: false, message: 'Company not found' }); }
-        if (!f.caseId) { await unlock(); return res.status(400).json({ success: false, message: 'Enter the case ID (file number)' }); }
+        const payment = (['RSAWork', 'PaymentWork'].includes(b.workType) ? b.workType : doc.workType) === 'PaymentWork';
+        let company = null;
+        if (!payment) {
+            const companyId = isId(b.company) ? b.company : doc.company;
+            if (!companyId) { await unlock(); return res.status(400).json({ success: false, message: 'Choose the company' }); }
+            company = await Company.findById(companyId).select('_id name').lean();
+            if (!company) { await unlock(); return res.status(400).json({ success: false, message: 'Company not found' }); }
+            if (!f.caseId) { await unlock(); return res.status(400).json({ success: false, message: 'Enter the case ID (file number)' }); }
+        } else {
+            // payment work gets its own file number, the same way the booking form makes one
+            if (!f.caseId) f.caseId = `PMNA-${Date.now()}`;
+        }
+        const amount = Number(String(f.amount || '').replace(/[^\d.]/g, ''));
+        if (payment && !(amount > 0)) { await unlock(); return res.status(400).json({ success: false, message: 'Enter the amount agreed with the customer' }); }
         if (!f.phone || f.phone.length !== 10) { await unlock(); return res.status(400).json({ success: false, message: 'Enter a 10-digit customer mobile number' }); }
         if (!f.pickup) { await unlock(); return res.status(400).json({ success: false, message: 'Enter the pickup location' }); }
         if (await Booking.exists({ fileNumber: f.caseId }).setOptions({ _includeHidden: true })) {
@@ -289,13 +311,15 @@ exports.book = async (req, res) => {
             f.clientName ? `Client: ${f.clientName}` : '',
             b.note ? `Note: ${String(b.note).slice(0, 300)}` : '',
             doc.extraLines?.length ? `Other details: ${doc.extraLines.join(' / ').slice(0, 600)}` : '',
-            `Case from ${company.name} on WhatsApp`,
+            payment ? `Agreed amount: ₹${amount}` : '',
+            payment ? 'Payment work from WhatsApp' : `Case from ${company.name} on WhatsApp`,
         ].filter(Boolean).join(' | ').slice(0, 2000);
 
         const booking = new Booking({
             fileNumber: f.caseId,
-            workType: 'RSAWork',
-            company: company._id,
+            workType: payment ? 'PaymentWork' : 'RSAWork',
+            company: payment ? undefined : company._id,
+            totalAmount: payment ? amount : undefined,
             status: 'Booking Added',
             customerName: f.customerName || 'Customer',
             mob1: f.phone,
@@ -317,7 +341,8 @@ exports.book = async (req, res) => {
 
         doc.status = 'booked';
         doc.reason = '';
-        doc.company = company._id;
+        doc.company = company?._id || null;
+        doc.workType = payment ? 'PaymentWork' : 'RSAWork';
         doc.booking = booking._id;
         doc.fileNumber = booking.fileNumber;
         doc.handledBy = who.id;

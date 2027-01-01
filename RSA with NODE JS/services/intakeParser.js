@@ -18,12 +18,13 @@ const DEFAULT_LABELS = {
     variant: ['segment', 'variant'],
     vin: ['vin no', 'vin', 'vin number', 'chassis no', 'chassis number'],
     problem: ['breakdown reason', 'vehicle issue', 'issue', 'issue type', 'bd reason', 'problem', 'complaint', 'fault', 'breakdown issue', 'nature of breakdown', 'reason'],
-    pickup: ['bd loc', 'bd place', 'breakdown loc', 'breakdown place', 'incident loc', 'pickup', 'pick up', 'pickup loc', 'customer location', 'breakdown location', 'bd location', 'incident location', 'pickup location', 'pick up location', 'location', 'vehicle location', 'breakdown address', 'bd address'],
+    pickup: ['from', 'pickup from', 'pick up from', 'start', 'starting point', 'bd loc', 'bd place', 'breakdown loc', 'breakdown place', 'incident loc', 'pickup', 'pick up', 'pickup loc', 'customer location', 'breakdown location', 'bd location', 'incident location', 'pickup location', 'pick up location', 'location', 'vehicle location', 'breakdown address', 'bd address'],
     dropName: ['workshop name', 'dealer name', 'workshop', 'dealer', 'drop dealer'],
-    drop: ['drp loc', 'drp location', 'drop loc', 'drop point', 'drp', 'dealer location', 'workshop location', 'workshop drop location address', 'drop location', 'drop address', 'drop location address', 'workshop address', 'dealer address', 'destination', 'drop'],
+    drop: ['to', 'drop to', 'drop at', 'destination point', 'drp loc', 'drp location', 'drop loc', 'drop point', 'drp', 'dealer location', 'workshop location', 'workshop drop location address', 'drop location', 'drop address', 'drop location address', 'workshop address', 'dealer address', 'destination', 'drop'],
     service: ['service required', 'service', 'service type', 'service requested'],
     fleetType: ['fleet type', 'vehicle type', 'tow type'],
     eta: ['eta', 'expected time', 'reach time'],
+    amount: ['amount', 'amt', 'rate', 'charge', 'charges', 'price', 'fare', 'total', 'total amount', 'rs', 'payment', 'cash'],
     clientName: ['client name', 'client', 'oem'],
 };
 
@@ -137,16 +138,78 @@ function parseCaseMessage(text, rule, opts = {}) {
         fleetType: isEmptyValue(raw.fleetType) ? '' : clean(raw.fleetType).slice(0, 60),
         eta: isEmptyValue(raw.eta) ? '' : clean(raw.eta).slice(0, 40),
         clientName: isEmptyValue(raw.clientName) ? '' : clean(raw.clientName).slice(0, 80),
+        amount: amountFrom(raw.amount),
     };
     // if the phone was written under another label (or only in the text), find it anyway
     if (!fields.phone && raw.phone) fields.phone = phoneFrom(String(raw.phone).replace(/^0+/, ''));
 
     let guessed = false;
-    if (!fields.caseId || labelled < 2) guessed = fillUnlabelled(text, fields, opts.prefixes || [], labelled < 2);
+    let workType = 'RSAWork';
+    if (!fields.caseId && detectPaymentWork(text, fields)) workType = 'PaymentWork';
+    if (workType === 'RSAWork' && (!fields.caseId || labelled < 2)) guessed = fillUnlabelled(text, fields, opts.prefixes || [], labelled < 2);
+    if (workType === 'PaymentWork') { guessed = true; if (labelled < 2) extraLines.length = 0; }
     // a message without labels has been read piece by piece; its lines are not "other details"
     if (guessed && labelled < 2) extraLines.length = 0;
 
-    return { fields, secondaryIds: ids.rest, extraLines: extraLines.slice(0, 30), labelled, guessed, rawCaseId: clean(raw.caseId || '').toUpperCase() };
+    return { fields, workType, secondaryIds: ids.rest, extraLines: extraLines.slice(0, 30), labelled, guessed, rawCaseId: clean(raw.caseId || '').toUpperCase() };
+}
+
+/** "2800", "Rs 2800", "₹2,800", "2800/-" -> "2800" ("" when it is not an amount) */
+function amountFrom(v) {
+    const t = String(v || '').replace(/[,\s]/g, '').replace(/^(rs\.?|inr|₹)/i, '').replace(/(\/-|rs\.?|rupees?)$/i, '');
+    return /^\d{2,6}(\.\d{1,2})?$/.test(t) ? String(Math.round(Number(t))) : '';
+}
+
+// ---- payment work: "Edappatta to kvr maruti tirurkkad / 9947398124 / 2800" ----------------------
+const ROUTE_RE = /^(.{2,120}?)\s+(?:to|2|->|=>|→|till|upto|up to)\s+(.{2,160})$/i;
+
+/** Fills pickup / drop / phone / amount for a payment-work message. true when it is one (fields untouched otherwise). */
+function detectPaymentWork(text, fields) {
+    // labelled: "From: Tirur / To: Kottakkal / Amount: 1800"
+    if (fields.pickup && fields.drop && (fields.amount || fields.phone) && !fields.caseId) return true;
+
+    const lines = String(text || '').replace(/\r/g, '').split('\n').map((x) => clean(x)).filter(Boolean);
+    let route = null;
+    let amount = fields.amount || '';
+    let phone = fields.phone || '';
+    let reg = '';
+    const rest = [];
+    const takeNumbers = (txt) => {
+        let left = txt;
+        const ph = phoneFrom(left);
+        if (ph) { if (!phone) phone = ph; left = left.replace(/\+?\d[\d\s-]{8,}\d/, ' '); }
+        for (const tok of clean(left).split(/\s+/)) {
+            const a = amountFrom(tok.replace(/^(amount|amt|rate|fare|total)[:=-]?/i, ''));
+            // 100 and above; not a PIN code like 676552
+            if (a && !amount && Number(a) >= 100 && !(a.length === 6 && /^6[7-9]/.test(a))) { amount = a; left = left.replace(tok, ' '); }
+        }
+        const r = clean(left).split(/\s+/).map((w) => w.toUpperCase().replace(/[^A-Z0-9]/g, '')).find((w) => REG_RE.test(w));
+        if (r) { if (!reg) reg = r; left = left.replace(new RegExp(r, 'i'), ' '); }
+        return clean(left.replace(/₹|\brs\.?(?=\s|$)|\/-/gi, ' '));
+    };
+    for (const line of lines) {
+        if (LABEL_LINE.test(line) && !/\bto\b/i.test(line.split(':')[0])) continue; // labelled lines were read already
+        const m = !route && line.match(ROUTE_RE);
+        if (m && /[A-Za-z]{3}/.test(m[1]) && /[A-Za-z]{3}/.test(m[2])) {
+            const to = takeNumbers(m[2]);          // "Malappuram 9847012345 ₹2000" on the same line
+            route = [clean(m[1]).replace(/^(from|frm)\s+/i, ''), to];
+            continue;
+        }
+        const left = takeNumbers(line);
+        if (/[A-Za-z]{3}/.test(left)) rest.push(left);
+    }
+    if (!route || !route[1] || !(phone || amount)) return false;
+    if (!fields.pickup) fields.pickup = route[0].slice(0, 300);
+    if (!fields.drop) fields.drop = route[1].slice(0, 300);
+    if (!fields.phone) fields.phone = phone;
+    if (!fields.amount) fields.amount = amount;
+    if (!fields.vehicleNumber && reg) fields.vehicleNumber = reg;
+    // a name or note on its own line ("Rahul", "Swift, starting problem")
+    if (rest.length) {
+        if (!fields.customerName && rest[0].split(/\s+/).length <= 3) fields.customerName = rest.shift().slice(0, 80);
+        if (rest.length && !fields.problem) fields.problem = rest.join(' · ').slice(0, 200);
+    }
+    return true;
 }
 
 // ---- messages without labels (values copied from a company portal / spreadsheet) ----------
@@ -219,8 +282,14 @@ function matchRule(rules, parsed, text) {
 }
 
 /** Which important fields are missing (shown to the office). */
-function missingFields(fields, rule) {
+function missingFields(fields, rule, workType = 'RSAWork') {
     const out = [];
+    if (workType === 'PaymentWork') {
+        if (!fields.phone) out.push('phone');
+        if (!fields.pickup) out.push('pickup');
+        if (!fields.amount) out.push('amount');
+        return out;
+    }
     if (!rule) out.push('company');
     if (!fields.caseId) out.push('caseId');
     if (!fields.phone) out.push('phone');
@@ -232,9 +301,10 @@ function missingFields(fields, rule) {
 function looksLikeCase(parsed, text) {
     const f = parsed.fields || {};
     if (String(text || '').trim().length < 10) return false;
+    if (parsed.workType === 'PaymentWork') return true;
     if (f.caseId || f.vehicleNumber || f.vin) return true;
     if (parsed.labelled >= 2) return true;
     return parsed.labelled >= 1 && !!(f.phone || f.pickup);
 }
 
-module.exports = { looksLikeCase, parseCaseMessage, matchRule, missingFields, DEFAULT_LABELS, normLabel, phoneFrom };
+module.exports = { amountFrom, looksLikeCase, parseCaseMessage, matchRule, missingFields, DEFAULT_LABELS, normLabel, phoneFrom };
