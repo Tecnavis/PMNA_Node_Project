@@ -18,7 +18,7 @@ const Booking = require('../Model/booking');
 const Company = require('../Model/company');
 const ServiceType = require('../Model/serviceType');
 const { IntakeRule, IntakeSetting, IntakeMessage, FIELD_KEYS } = require('../Model/intake');
-const { parseCaseMessage, matchRule, missingFields, phoneFrom, looksLikeCase } = require('../services/intakeParser');
+const { parseCaseMessage, matchRule, missingFields, phoneFrom, isChat, isPureChat } = require('../services/intakeParser');
 
 const ten = (p) => {
     const d = String(p || '').replace(/\D/g, '');
@@ -66,13 +66,24 @@ const clearCaches = () => { rulesCache = null; settingCache = null; };
 /** Reads a message, matches the company, checks duplicates. Returns the fields for an IntakeMessage. */
 const prefixesOf = (rules) => (rules || []).filter((r) => r.active !== false).flatMap((r) => (r.casePrefixes || []).flatMap((p) => String(p).split(/[,/;\s]+/))).filter(Boolean);
 
+/** Reading never stops a message: if anything goes wrong it is saved with empty fields for the office. */
+function safeParse(text, rule, rules) {
+    try {
+        return parseCaseMessage(text, rule, { prefixes: prefixesOf(rules) });
+    } catch (e) {
+        console.error('[intake] could not read message', e.message);
+        return { fields: Object.fromEntries(FIELD_KEYS.map((k) => [k, ''])), workType: 'RSAWork', secondaryIds: [], extraLines: [], labelled: 0, failed: true };
+    }
+}
+
 async function readMessage(text, rules) {
-    let parsed = parseCaseMessage(text, null, { prefixes: prefixesOf(rules) });
+    let parsed = safeParse(text, null, rules);
     const payment = parsed.workType === 'PaymentWork';
-    const rule = payment ? null : matchRule(rules, parsed, text);
-    if (rule && rule.extraLabels && Object.keys(rule.extraLabels).length) parsed = parseCaseMessage(text, rule, { prefixes: prefixesOf(rules) }); // company's own labels
+    let rule = null;
+    try { rule = payment ? null : matchRule(rules, parsed, text); } catch (e) { rule = null; }
+    if (rule && rule.extraLabels && Object.keys(rule.extraLabels).length) parsed = safeParse(text, rule, rules); // company's own labels
     let status = 'review';
-    let reason = '';
+    let reason = parsed.failed ? 'Could not read this message automatically — please fill in the details' : '';
     if (parsed.fields.caseId) {
         const booked = await Booking.findOne({ fileNumber: parsed.fields.caseId }).setOptions({ _includeHidden: true }).select('_id fileNumber').lean();
         if (booked) { status = 'duplicate'; reason = `A booking with file number ${parsed.fields.caseId} already exists`; }
@@ -147,6 +158,36 @@ function keyOk(req) {
     return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+/** A later message from the same sender ("mobile 98470…", a location) completes the case they sent a few minutes ago. */
+const FOLLOW_UP_MINUTES = 30;
+async function addToRecentCase(sender, text, rules) {
+    const parsed = safeParse(text, null, rules);
+    if (parsed.fields.caseId || parsed.workType === 'PaymentWork') return null; // a new case of its own
+    const recent = await IntakeMessage.findOne({
+        from: sender, status: 'review', createdAt: { $gte: new Date(Date.now() - FOLLOW_UP_MINUTES * 60000) },
+    }).sort({ createdAt: -1 });
+    if (!recent) return null;
+    const v = parsed.fields.vehicleNumber;
+    if (v && recent.fields?.vehicleNumber && v !== recent.fields.vehicleNumber) return null; // another vehicle: new case
+    let filled = 0;
+    for (const k of FIELD_KEYS) {
+        if (parsed.fields[k] && !recent.fields[k]) { recent.fields[k] = parsed.fields[k]; filled++; }
+    }
+    recent.text = `${recent.text}\n\n— added later —\n${text}`.slice(0, 8000);
+    recent.extraLines = [...(recent.extraLines || []), ...(filled ? [] : [text.replace(/\s+/g, ' ').slice(0, 300)])].slice(0, 40);
+    if (!recent.rule && recent.workType !== 'PaymentWork') {
+        try {
+            const again = safeParse(recent.text, null, rules);
+            const rule = matchRule(rules, again, recent.text);
+            if (rule) { recent.rule = rule._id; recent.company = rule.company || null; }
+        } catch (e) { /* keep as is */ }
+    }
+    recent.missing = missingFields(recent.fields, recent.company ? {} : null, recent.workType);
+    await recent.save();
+    alertOffice(recent);
+    return recent;
+}
+
 exports.fromConnect = async (req, res) => {
     if (!keyOk(req)) return res.status(401).json({ handled: false, message: 'Bad key' });
     try {
@@ -164,9 +205,18 @@ exports.fromConnect = async (req, res) => {
         // same WhatsApp message delivered twice
         if (id && await IntakeMessage.exists({ externalId: String(id) })) return res.json({ handled: true, duplicate: true });
 
-        // a listed number that sends "hi" or a photo: not a case, let Connect handle it
-        const parsed = parseCaseMessage(body, null, { prefixes: prefixesOf(rules) });
-        if (!looksLikeCase(parsed, body)) return res.json({ handled: false });
+        // "ok" / "hi" / "thanks" from a listed number: chat, let Connect handle it
+        if (isPureChat(body)) return res.json({ handled: false });
+
+        // a few more details for the case they sent a moment ago
+        const added = await addToRecentCase(sender, body, rules).catch((e) => { console.error('[intake] follow-up', e.message); return null; });
+        if (added) {
+            const label = added.fields.caseId || added.fields.vehicleNumber || (added.workType === 'PaymentWork' ? 'payment work' : 'your last case');
+            return res.json({ handled: true, id: String(added._id), status: added.status, reply: `RSA Kerala: added to ${label}.` });
+        }
+
+        // everything else from a listed number goes to the office as a case; whatever could not be read, staff fill in
+        if (isChat(body)) return res.json({ handled: false }); // a word or two with no open case to add it to
 
         const { doc, ruleName } = await saveMessage({ text: body, from: sender, senderName: name, source: 'whatsapp', externalId: id ? String(id) : '' }, rules);
         const caseId = doc.fields.caseId || 'case';
@@ -176,7 +226,7 @@ exports.fromConnect = async (req, res) => {
             : pw
             ? `RSA Kerala: payment work ${doc.fields.pickup} → ${doc.fields.drop}${doc.fields.amount ? ` (₹${doc.fields.amount})` : ''} received. The office will confirm the booking shortly.`
             : !doc.fields.caseId
-            ? `RSA Kerala: case${doc.fields.vehicleNumber ? ` for ${doc.fields.vehicleNumber}` : ''} received. The office will confirm the booking shortly.`
+            ? `RSA Kerala: case${doc.fields.vehicleNumber ? ` for ${doc.fields.vehicleNumber}` : ''} received. The office will check it and confirm the booking.`
             : `RSA Kerala: ${caseId}${ruleName ? ` (${ruleName})` : ''} received. The office will confirm the booking shortly.`;
         return res.json({ handled: true, id: String(doc._id), status: doc.status, reply });
     } catch (e) {
@@ -292,6 +342,11 @@ exports.book = async (req, res) => {
             if (rule?.serviceType) serviceType = rule.serviceType;
         }
 
+        // "(11.0510, 75.9911)" from a WhatsApp location pin inside the pickup text
+        const pinLatLng = (v) => {
+            const m = String(v || '').match(/(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/);
+            return m ? `${Number(m[1])}, ${Number(m[2])}` : undefined;
+        };
         const latlng = (v) => {
             const m = String(v || '').match(/(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)/);
             if (!m) return undefined;
@@ -310,10 +365,10 @@ exports.book = async (req, res) => {
             f.vin ? `VIN: ${f.vin}` : '',
             f.clientName ? `Client: ${f.clientName}` : '',
             b.note ? `Note: ${String(b.note).slice(0, 300)}` : '',
-            doc.extraLines?.length ? `Other details: ${doc.extraLines.join(' / ').slice(0, 600)}` : '',
+            doc.extraLines?.length ? `Other details: ${doc.extraLines.join(' / ').slice(0, 3000)}` : '',
             payment ? `Agreed amount: ₹${amount}` : '',
             payment ? 'Payment work from WhatsApp' : `Case from ${company.name} on WhatsApp`,
-        ].filter(Boolean).join(' | ').slice(0, 2000);
+        ].filter(Boolean).join(' | ').slice(0, 4000);
 
         const booking = new Booking({
             fileNumber: f.caseId,
@@ -327,7 +382,7 @@ exports.book = async (req, res) => {
             brandName: [f.make, f.model].filter(Boolean).join(' ').slice(0, 60) || undefined,
             serviceType,
             location: f.pickup,
-            latitudeAndLongitude: latlng(b.pickupLatLng),
+            latitudeAndLongitude: latlng(b.pickupLatLng) || pinLatLng(f.pickup) || pinLatLng((doc.extraLines || []).filter((x) => /^location\b/i.test(x)).join(' ')),
             dropoffLocation: [f.dropName, f.drop].filter(Boolean).join(', ').slice(0, 300) || undefined,
             dropoffLatitudeAndLongitude: latlng(b.dropLatLng),
             comments,

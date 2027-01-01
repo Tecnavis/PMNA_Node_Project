@@ -22,7 +22,7 @@ const DEFAULT_LABELS = {
     dropName: ['workshop name', 'dealer name', 'workshop', 'dealer', 'drop dealer'],
     drop: ['drop location only towing', 'drop address only towing', 'to', 'drop to', 'drop at', 'destination point', 'drp loc', 'drp location', 'drop loc', 'drop point', 'drp', 'dealer location', 'workshop location', 'workshop drop location address', 'drop location', 'drop address', 'drop location address', 'workshop address', 'dealer address', 'destination', 'drop'],
     service: ['service required', 'service', 'service type', 'service requested'],
-    fleetType: ['fleet type', 'vehicle type', 'tow type'],
+    fleetType: ['fleet type', 'vehicle type', 'tow type', 'towing type', 'towing vehicle type', 'crane type'],
     eta: ['eta', 'expected time', 'reach time'],
     amount: ['amount', 'amt', 'rate', 'charge', 'charges', 'price', 'fare', 'total', 'total amount', 'rs', 'payment', 'cash'],
     clientName: ['client name', 'client', 'oem'],
@@ -43,7 +43,7 @@ const NO_COLON_SKIP = new Set(['to', 'from', 'start', 'total', 'payment', 'cash'
     'contact', 'customer', 'location', 'issue', 'problem', 'name', 'mob', 'mobile', 'phone', 'drp', 'drop', 'pickup', 'pick up', 'reason', 'service',
     'client', 'dealer', 'workshop', 'brand', 'make', 'variant', 'segment', 'eta', 'complaint', 'fault', 'destination', 'vin', 'oem', 'type', 'description']);
 // map links: kept with the case (shown to the office and copied to the booking), never mixed into an address
-const LINK_LABELS = ['incident location link', 'location link', 'map link', 'maps link', 'google map link', 'google maps link', 'location url', 'map url', 'pin location'];
+const LINK_LABELS = ['drop location link', 'drop link', 'dropoff location link', 'incident location link', 'location link', 'map link', 'maps link', 'google map link', 'google maps link', 'location url', 'map url', 'pin location'];
 
 /** [regex, field] for "Label value" / "Label<TAB>value" lines, longest label first. */
 function buildNoColonMatchers(index) {
@@ -120,6 +120,25 @@ function parseCaseMessage(text, rule, opts = {}) {
     for (const rawLine of lines) {
         const line = clean(rawLine);
         if (!line) continue; // blank lines do not end an address (TVS puts the PIN after a blank line)
+
+        // "Label<TAB>value" (copied from a company portal): the tab separates label and value exactly
+        const tab = String(rawLine).replace(/\r/g, '').match(/^\s*([^\t:]{2,60}?)\s*\t+\s*(.*)$/);
+        if (tab && /[A-Za-z]/.test(tab[1])) {
+            const labelText = tab[1].replace(/\([^)]*\)/g, ' '); // "Drop Location (only Towing Cases)" -> "Drop Location"
+            const key = normLabel(labelText);
+            const value = clean(tab[2]).replace(/^'+/, '');
+            const f = index.get(key) || (LINK_LABELS.includes(key) || / link$/.test(key) ? '__link' : undefined);
+            if (f === '__link') {
+                if (value) extraLines.push(`${clean(labelText)}: ${value}`);
+            } else if (f) {
+                labelled++;
+                if (!raw[f] || isEmptyValue(raw[f])) raw[f] = value;
+            } else if (value) {
+                extraLines.push(`${clean(labelText)}: ${value}`); // a label we do not use: kept for the office
+            }
+            lastField = null; // every portal line is complete on its own; never added to an address
+            continue;
+        }
         const m = line.match(LABEL_LINE);
         const field = m ? index.get(normLabel(m[1])) : undefined;
         if (m && field) {
@@ -132,9 +151,11 @@ function parseCaseMessage(text, rule, opts = {}) {
         }
         // "Label value" or "Label<TAB>value" without a colon (company portals, Acko)
         if (!(m && field)) {
-            const hit = noColon.find(([re]) => re.test(line));
+            // "(only Towing Cases)" right after the label is part of the label
+            const nc = line.replace(/^([^()]{2,40}?)\s*\([^)]*\)/, '$1');
+            const hit = noColon.find(([re]) => re.test(nc));
             if (hit) {
-                const value = clean(line.match(hit[0])[1]);
+                const value = clean(nc.match(hit[0])[1]).replace(/^'+/, '');
                 if (hit[1] === '__link') {
                     if (value) extraLines.push(`Location link: ${value}`);
                     lastField = null;
@@ -158,7 +179,8 @@ function parseCaseMessage(text, rule, opts = {}) {
             lastField = null;
             continue;
         }
-        if (lastField && ADDRESS_FIELDS.has(lastField)) {
+        const looksLikeLabel = /^(\S+\s+){0,3}\S*\b(number|no|type|name|link|date|time|charges?|details|id|code)\b/i.test(line) && !/^\d/.test(line);
+        if (lastField && ADDRESS_FIELDS.has(lastField) && !looksLikeLabel) {
             raw[lastField] = clean(`${raw[lastField] || ''}, ${line}`.replace(/^,\s*/, ''));
             continue;
         }
@@ -345,6 +367,31 @@ function missingFields(fields, rule, workType = 'RSAWork') {
     return out;
 }
 
+/** "ok", "hi", "thanks", "👍", "sent", "call me" …: chat, not case details. */
+const CHAT_WORDS = new Set(['ok', 'okay', 'k', 'kk', 'hi', 'hii', 'hello', 'hlo', 'hai', 'thanks', 'thank', 'you', 'thankyou', 'tnx', 'thx', 'done', 'yes', 'no', 'ya', 'yeah',
+    'sent', 'send', 'received', 'noted', 'good', 'morning', 'evening', 'night', 'sir', 'madam', 'bro', 'please', 'pls', 'plz', 'call', 'me', 'back', 'wait', 'fine', 'sure',
+    'seen', 'checked', 'check', 'it', 'this', 'that', 'the', 'will', 'do', 'i', 'am', 'on', 'way', 'reached', 'reach', 'coming', 'come', 'now', 'later', 'sorry', 'welcome',
+    'to', 'at', 'by', 'in', 'office', 'base', 'home', 'going', 'go', 'there', 'here', 'leave', 'leaving', 'pm', 'min', 'mins', 'minutes', 'hour', 'hours', 'today', 'tomorrow',
+    'we', 'you', 'he', 'she', 'they', 'is', 'are', 'was', 'be', 'and', 'or', 'a', 'an', 'of', 'for', 'with', 'after', 'before', 'soon', 'also', 'ready', 'free', 'busy']);
+/** Only greetings / thanks / emoji (never case details, even as a follow-up). */
+function isPureChat(text) {
+    const t = String(text || '').trim();
+    if (!t || !/[A-Za-z0-9\u0D00-\u0D7F]/.test(t)) return true;
+    if (/\d{3,}/.test(t.replace(/\b\d{1,2}[:.]\d{2}\b/g, ' '))) return false; // phone, amount, case ID, vehicle
+    // small numbers are times ("by 10", "10:30", "2pm"): still chat
+    const words = t.toLowerCase().replace(/\b\d{1,2}([:.]\d{2})?\s*(am|pm)?\b/g, ' ').replace(/[^a-z\u0D00-\u0D7F\s]/g, ' ').split(/\s+/).filter(Boolean);
+    return words.length <= 10 && words.every((w) => CHAT_WORDS.has(w));
+}
+function isChat(text) {
+    const t = String(text || '').trim();
+    if (!t) return true;
+    if (!/[A-Za-z0-9\u0D00-\u0D7F]/.test(t)) return true; // only emoji / punctuation
+    if (/\d{3,}/.test(t)) return false; // numbers: phone, amount, case ID, vehicle
+    const words = t.toLowerCase().replace(/[^a-z\u0D00-\u0D7F\s]/g, ' ').split(/\s+/).filter(Boolean);
+    if (words.length <= 6 && words.every((w) => CHAT_WORDS.has(w))) return true;
+    return t.length < 12 && !t.includes('\n');
+}
+
 /** true when a message carries case details (not just "ok" / "hi"). */
 function looksLikeCase(parsed, text) {
     const f = parsed.fields || {};
@@ -355,4 +402,4 @@ function looksLikeCase(parsed, text) {
     return parsed.labelled >= 1 && !!(f.phone || f.pickup);
 }
 
-module.exports = { amountFrom, looksLikeCase, parseCaseMessage, matchRule, missingFields, DEFAULT_LABELS, normLabel, phoneFrom };
+module.exports = { isPureChat, isChat, amountFrom, looksLikeCase, parseCaseMessage, matchRule, missingFields, DEFAULT_LABELS, normLabel, phoneFrom };
