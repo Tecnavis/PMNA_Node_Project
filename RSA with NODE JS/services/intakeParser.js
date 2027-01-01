@@ -11,16 +11,16 @@
 const DEFAULT_LABELS = {
     caseId: ['case id', 'caseid', 'case no', 'case number', 'case ref', 'job id', 'job no', 'ticket id', 'ticket no', 'reference no', 'ref no', 'claim no', 'sr no', 'service request no'],
     customerName: ['customer name', 'customer', 'name of customer', 'cust name', 'cus name', 'caller name', 'name', 'client contact name'],
-    phone: ['cus no', 'cus mob', 'cus mobile', 'cus ph', 'cus phone', 'cus contact', 'cust no', 'cust mob', 'customer no', 'customer number', 'mob', 'mob no', 'contact', 'whatsapp no', 'contact no', 'contact number', 'customer ph no', 'customer phone', 'customer phone no', 'customer mobile', 'customer mobile no', 'customer contact', 'customer contact no', 'mobile', 'mobile no', 'phone', 'phone no', 'ph no', 'cust ph no', 'caller no', 'caller number'],
-    vehicleNumber: ['veh no', 'veh number', 'veh reg no', 'vehicle reg', 'reg number', 'vehicle no', 'vehicle number', 'vehicle reg no', 'vehicle registration no', 'registration no', 'registration number', 'reg no', 'regn no', 'veh no'],
-    make: ['make', 'brand', 'vehicle make'],
+    phone: ['customer contact number', 'customer contact no', 'customer mobile number', 'customer phone number', 'cus no', 'cus mob', 'cus mobile', 'cus ph', 'cus phone', 'cus contact', 'cust no', 'cust mob', 'customer no', 'customer number', 'mob', 'mob no', 'contact', 'whatsapp no', 'contact no', 'contact number', 'customer ph no', 'customer phone', 'customer phone no', 'customer mobile', 'customer mobile no', 'customer contact', 'customer contact no', 'mobile', 'mobile no', 'phone', 'phone no', 'ph no', 'cust ph no', 'caller no', 'caller number'],
+    vehicleNumber: ['registration number', 'vehicle registration number', 'veh no', 'veh number', 'veh reg no', 'vehicle reg', 'reg number', 'vehicle no', 'vehicle number', 'vehicle reg no', 'vehicle registration no', 'registration no', 'registration number', 'reg no', 'regn no', 'veh no'],
+    make: ['make', 'brand', 'vehicle make', 'vehicle make brand', 'make brand', 'brand name', 'vehicle brand'],
     model: ['model', 'vehicle model', 'model name', 'veh mod', 'veh model', 'vehicle mod'],
     variant: ['segment', 'variant'],
     vin: ['vin no', 'vin', 'vin number', 'chassis no', 'chassis number'],
-    problem: ['breakdown reason', 'vehicle issue', 'issue', 'issue type', 'bd reason', 'problem', 'complaint', 'fault', 'breakdown issue', 'nature of breakdown', 'reason'],
-    pickup: ['from', 'pickup from', 'pick up from', 'start', 'starting point', 'bd loc', 'bd place', 'breakdown loc', 'breakdown place', 'incident loc', 'pickup', 'pick up', 'pickup loc', 'customer location', 'breakdown location', 'bd location', 'incident location', 'pickup location', 'pick up location', 'location', 'vehicle location', 'breakdown address', 'bd address'],
+    problem: ['incident reason', 'incident type', 'breakdown type', 'nature of complaint', 'breakdown reason', 'vehicle issue', 'issue', 'issue type', 'bd reason', 'problem', 'complaint', 'fault', 'breakdown issue', 'nature of breakdown', 'reason'],
+    pickup: ['incident place', 'incident location', 'incident address', 'breakdown address', 'from', 'pickup from', 'pick up from', 'start', 'starting point', 'bd loc', 'bd place', 'breakdown loc', 'breakdown place', 'incident loc', 'pickup', 'pick up', 'pickup loc', 'customer location', 'breakdown location', 'bd location', 'incident location', 'pickup location', 'pick up location', 'location', 'vehicle location', 'breakdown address', 'bd address'],
     dropName: ['workshop name', 'dealer name', 'workshop', 'dealer', 'drop dealer'],
-    drop: ['to', 'drop to', 'drop at', 'destination point', 'drp loc', 'drp location', 'drop loc', 'drop point', 'drp', 'dealer location', 'workshop location', 'workshop drop location address', 'drop location', 'drop address', 'drop location address', 'workshop address', 'dealer address', 'destination', 'drop'],
+    drop: ['drop location only towing', 'drop address only towing', 'to', 'drop to', 'drop at', 'destination point', 'drp loc', 'drp location', 'drop loc', 'drop point', 'drp', 'dealer location', 'workshop location', 'workshop drop location address', 'drop location', 'drop address', 'drop location address', 'workshop address', 'dealer address', 'destination', 'drop'],
     service: ['service required', 'service', 'service type', 'service requested'],
     fleetType: ['fleet type', 'vehicle type', 'tow type'],
     eta: ['eta', 'expected time', 'reach time'],
@@ -37,6 +37,28 @@ const clean = (v) => String(v || '').replace(/[\u200e\u200f\u202a-\u202e]/g, '')
 
 // "Label: value". The label starts with a letter and is short; the value can contain ':' (times).
 const LABEL_LINE = /^\s*[*_~]*([A-Za-z][A-Za-z0-9 /&().'#-]{0,44}?)[*_~]*\s*[:：]\s*(.*)$/;
+
+// label names too general to trust without a colon ("Model SCORPIO" is fine, "to Kottakkal" is not)
+const NO_COLON_SKIP = new Set(['to', 'from', 'start', 'total', 'payment', 'cash', 'rs', 'amount', 'amt', 'rate', 'fare', 'price', 'charge', 'charges',
+    'contact', 'customer', 'location', 'issue', 'problem', 'name', 'mob', 'mobile', 'phone', 'drp', 'drop', 'pickup', 'pick up', 'reason', 'service',
+    'client', 'dealer', 'workshop', 'brand', 'make', 'variant', 'segment', 'eta', 'complaint', 'fault', 'destination', 'vin', 'oem', 'type', 'description']);
+// map links: kept with the case (shown to the office and copied to the booking), never mixed into an address
+const LINK_LABELS = ['incident location link', 'location link', 'map link', 'maps link', 'google map link', 'google maps link', 'location url', 'map url', 'pin location'];
+
+/** [regex, field] for "Label value" / "Label<TAB>value" lines, longest label first. */
+function buildNoColonMatchers(index) {
+    const list = [];
+    for (const [label, field] of index.entries()) {
+        if (NO_COLON_SKIP.has(label) || label.length < 4) continue;
+        list.push([label, field]);
+    }
+    for (const l of LINK_LABELS) list.push([l, '__link']);
+    list.sort((a, b) => b[0].length - a[0].length);
+    return list.map(([label, field]) => [
+        new RegExp(`^[*_~]*${label.split(' ').map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^A-Za-z0-9]+')}(?:\\s*\\([^)]*\\))?[*_~]*(?=$|[\\s:.\\-–=])[\\s:.\\-–=]*(.*)$`, 'i'),
+        field,
+    ]);
+}
 
 function buildLabelIndex(extraLabels) {
     const index = new Map();
@@ -88,6 +110,7 @@ const tidyAddress = (v) => clean(String(v || '')
  */
 function parseCaseMessage(text, rule, opts = {}) {
     const index = buildLabelIndex(rule?.extraLabels);
+    const noColon = buildNoColonMatchers(index);
     const raw = {};
     const extraLines = [];
     let lastField = null;   // field the previous labelled line went to
@@ -107,8 +130,30 @@ function parseCaseMessage(text, rule, opts = {}) {
             lastField = field;
             continue;
         }
+        // "Label value" or "Label<TAB>value" without a colon (company portals, Acko)
+        if (!(m && field)) {
+            const hit = noColon.find(([re]) => re.test(line));
+            if (hit) {
+                const value = clean(line.match(hit[0])[1]);
+                if (hit[1] === '__link') {
+                    if (value) extraLines.push(`Location link: ${value}`);
+                    lastField = null;
+                    continue;
+                }
+                labelled++;
+                if (!raw[hit[1]] || isEmptyValue(raw[hit[1]])) raw[hit[1]] = value;
+                lastField = hit[1];
+                continue;
+            }
+        }
         if (m && !field) {
             // a label we do not use ("ASP: ...", "Europ Assistance sent to: ...")
+            extraLines.push(line);
+            lastField = null;
+            continue;
+        }
+        // a web link is never part of an address
+        if (/^https?:\/\//i.test(line)) {
             extraLines.push(line);
             lastField = null;
             continue;
@@ -145,7 +190,7 @@ function parseCaseMessage(text, rule, opts = {}) {
 
     let guessed = false;
     let workType = 'RSAWork';
-    if (!fields.caseId && detectPaymentWork(text, fields)) workType = 'PaymentWork';
+    if (!fields.caseId && (labelled < 2 ? detectPaymentWork(text, fields) : !!(fields.pickup && fields.drop && fields.amount))) workType = 'PaymentWork';
     if (workType === 'RSAWork' && (!fields.caseId || labelled < 2)) guessed = fillUnlabelled(text, fields, opts.prefixes || [], labelled < 2);
     if (workType === 'PaymentWork') { guessed = true; if (labelled < 2) extraLines.length = 0; }
     // a message without labels has been read piece by piece; its lines are not "other details"
@@ -169,6 +214,7 @@ function detectPaymentWork(text, fields) {
     if (fields.pickup && fields.drop && (fields.amount || fields.phone) && !fields.caseId) return true;
 
     const lines = String(text || '').replace(/\r/g, '').split('\n').map((x) => clean(x)).filter(Boolean);
+    if (lines.length > 8) return false; // payment work is a short message; long ones are company cases
     let route = null;
     let amount = fields.amount || '';
     let phone = fields.phone || '';
@@ -190,7 +236,7 @@ function detectPaymentWork(text, fields) {
     for (const line of lines) {
         if (LABEL_LINE.test(line) && !/\bto\b/i.test(line.split(':')[0])) continue; // labelled lines were read already
         const m = !route && line.match(ROUTE_RE);
-        if (m && /[A-Za-z]{3}/.test(m[1]) && /[A-Za-z]{3}/.test(m[2])) {
+        if (m && /[A-Za-z]{3}/.test(m[1]) && /[A-Za-z]{3}/.test(m[2]) && m[1].length <= 60 && m[2].length <= 90) {
             const to = takeNumbers(m[2]);          // "Malappuram 9847012345 ₹2000" on the same line
             route = [clean(m[1]).replace(/^(from|frm)\s+/i, ''), to];
             continue;
@@ -274,7 +320,9 @@ function matchRule(rules, parsed, text) {
         if (r.active === false) continue;
         let score = 0;
         const prefixes = (r.casePrefixes || []).flatMap((p) => String(p || '').split(/[,/;\s]+/)).map((p) => p.trim()).filter(Boolean);
-        if (prefixes.some((p) => ids.some((id) => id.toUpperCase().startsWith(p.toUpperCase()) || upperNoO(id).startsWith(upperNoO(p))))) score = 3;
+        // the longest matching prefix wins: "ATKMF…" belongs to ATKMF (TVS), not to AT (GLOBAL)
+        const hit = prefixes.filter((p) => ids.some((id) => id.toUpperCase().startsWith(p.toUpperCase()) || upperNoO(id).startsWith(upperNoO(p))));
+        if (hit.length) score = 3 + Math.max(...hit.map((p) => p.length)) / 100;
         else if ((r.keywords || []).flatMap((k) => String(k || '').split(/[,/;\n]+/)).some((k) => String(k || '').trim() && lowerText.includes(String(k).trim().toLowerCase()))) score = 2;
         if (score > bestScore) { best = r; bestScore = score; }
     }
